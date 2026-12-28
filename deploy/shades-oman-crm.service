@@ -1,0 +1,17 @@
+[Unit]
+Description=Shades Oman CRM
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/shades-oman-crm
+Environment=CRM_HOST=127.0.0.1
+Environment=CRM_PORT=8000
+Environment=CRM_SECURE=1
+Environment=CRM_TRUST_PROXY=1
+ExecStart=/usr/bin/python3 /opt/shades-oman-crm/server/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

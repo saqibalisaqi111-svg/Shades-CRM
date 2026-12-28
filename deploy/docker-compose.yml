@@ -1,0 +1,16 @@
+services:
+  shades-oman-crm:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: shades-oman-crm
+    restart: unless-stopped
+    environment:
+      CRM_HOST: "0.0.0.0"
+      CRM_PORT: "8000"
+      CRM_SECURE: "1"
+      CRM_TRUST_PROXY: "1"
+    volumes:
+      - ../var:/app/var
+    ports:
+      - "127.0.0.1:8000:8000"

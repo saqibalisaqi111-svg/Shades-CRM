@@ -1,0 +1,3 @@
+# Shades Oman CRM uses Python 3.9+ standard library only.
+# Optional WSGI server for production deployment:
+# gunicorn>=21.2.0
