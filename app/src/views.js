@@ -2,7 +2,7 @@
 const chip=(t,cls)=>`<span class="chip ${cls||''}">${t}</span>`;
 const costChip=j=>{const c=costingState(j);return chip(c.label,c.done?(c.late?'amber':'ok'):c.level===3?'crit':c.level===2||c.recost?'amber':'')+(!c.done&&c.age?`<div class="by">${dur(c.age)} since ${c.recost?'reopened':'booking'}</div>`:'')};
 const schedChip=j=>{const s=scheduleState(j);return chip(s.label,s.cls)+(s.reasons.length?`<div class="by">${s.reasons.map(esc).join('<br>')}</div>`:'')};
-const chanChip=j=>{const ch=channelOf(j);return chip(CHANNELS[ch],ch==='commercial_admin'?'blue':ch==='sales_admin'?'gold':'')};
+const chanChip=j=>{const ch=channelOf(j);return chip(channelLabel(j),ch==='commercial_admin'?'blue':ch==='sales_admin'?'gold':'')};
 const catChip=j=>chip(categoryOf(j),categoryOf(j)==='Commercial Projects'?'blue':categoryOf(j)==='Events'?'gold':'');
 const statusChip=st=>chip(esc(st||'—'),statusTone(st));
 const drawingUrl=(job,id)=>window.crmFiles?window.crmFiles.url(job,id):'/api/file?job='+encodeURIComponent(job)+'&id='+encodeURIComponent(id);
@@ -57,7 +57,7 @@ const F={
 };
 const inRange=d=>(!F.from||(d&&d>=F.from))&&(!F.to||(d&&d<=F.to));
 const matchCC=(j,ch='chan',cat='cat')=>(F[ch]==='all'||channelOf(j)===F[ch])&&(F[cat]==='all'||categoryOf(j)===F[cat]);
-const chanSelect=(key='chan')=>`<label>Channel <select data-filter="${key}" aria-label="Channel">${opts({all:'All Channels',...CHANNELS},F[key])}</select></label>`;
+const chanSelect=(key='chan')=>`<label>Channel <select data-filter="${key}" aria-label="Channel">${opts({all:'All Channels',...saleChannelMap()},F[key])}</select></label>`;
 const catSelect=(key='cat')=>`<label>Category <select data-filter="${key}" aria-label="Category"><option value="all" ${F[key]==='all'?'selected':''}>All Categories</option>${optList(JOB_CATEGORIES,F[key])}</select></label>`;
 const periodSelect=()=>`<label>Period <select data-filter="period" aria-label="Period">${opts({all:'All dates',month:'This month',30:'Last 30 days',custom:'Custom range'},F.period)}</select></label>${F.period==='custom'?`<label>From <input type="date" data-filter="from" value="${F.from}"></label><label>To <input type="date" data-filter="to" value="${F.to}"></label>`:''}`;
 
@@ -199,30 +199,31 @@ const saleStageRow=(name,gate,s)=>{s=s||{};return `<tr data-row data-id="${esc(s
 let saleItems=[],salePresetCat='',saleDescManual=false,saleAmtManual=false;
 const supplierNames=()=>[...new Set(list('suppliers').map(s=>String(s.name||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const catItem=it=>{const n=String(it.itemName||'').trim().toLowerCase();return n?(catalogProduct(it.product)?.items||[]).find(x=>String(x.name).toLowerCase()===n):null};
-const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0];return {product:p.name,category:ITEM_CATS[p.cat]?p.cat:'inhouse',itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
+const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0],sm=saleCatMap(),fb=saleCats()[0]?.key||'inhouse';return {product:p.name,category:sm[p.cat]?p.cat:fb,itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
 function unpackItem(it){
+  const sm=saleCatMap();
   return {
     ...(it.lid?{lid:it.lid}:{}),
     product:it.product||catalog()[0].name,
-    category:ITEM_CATS[it.category]?it.category:lineCat(it),
+    category:sm[it.category]?it.category:lineCat(it),
     itemName:it.itemName||'',variation:it.variation||'',customSpec:it.customSpec||'',
     narration:it.narration||'',supplier:it.supplier||'',newSupplier:false,
     qty:it.qty??1,rate:it.rate??'',amount:it.amount??'',note:it.note||''
   };
 }
 function packItem(it){
-  const qty=dec(it.qty)??1,rate=dec(it.rate),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?r3(qty*rate):0),cat=ITEM_CATS[it.category]?it.category:'inhouse',sup=String(it.supplier||'').trim();
-  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(SUPPLIER_CATS.includes(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3(amount/qty):0),amount,note:String(it.note||'').trim()};
+  const qty=dec(it.qty)??1,rate=dec(it.rate),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?r3(qty*rate):0),sm=saleCatMap(),cat=sm[it.category]?it.category:(saleCats()[0]?.key||'inhouse'),sup=String(it.supplier||'').trim();
+  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(saleCatNeedsSup(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3(amount/qty):0),amount,note:String(it.note||'').trim()};
 }
 function renderSaleItemCard(it,idx){
-  const p=catalogProduct(it.product),ci=catItem(it),sizes=ci?.sizes||[],needSup=SUPPLIER_CATS.includes(it.category);
+  const p=catalogProduct(it.product),ci=catItem(it),sizes=ci?.sizes||[],needSup=saleCatNeedsSup(it.category),sm=saleCatMap();
   const prods=catalog().map(x=>x.name);if(it.product&&!prods.includes(it.product))prods.push(it.product);
   const names=supplierNames();if(it.supplier&&!it.newSupplier&&!names.includes(it.supplier))names.push(it.supplier);
   return `<div class="prod-item" data-item-idx="${idx}"><div class="prod-item-head"><div class="prod-item-title"><span>Line #${idx+1}</span>
     <select data-item-prod="${idx}" aria-label="Product">${prods.map(k=>`<option value="${esc(k)}" ${k===it.product?'selected':''}>${esc(k)}</option>`).join('')}</select></div>
     <button type="button" class="small danger" data-act="rmSaleItem" data-idx="${idx}">Remove line</button></div>
     <div class="grid">
-    <label>Category<select data-item-cat="${idx}" required><option value="">Choose category…</option>${opts(ITEM_CATS,it.category)}</select></label>
+    <label>Sale Category<select data-item-cat="${idx}" required><option value="">Choose sale category…</option>${opts(sm,it.category)}</select></label>
     <label>Item<input data-item-field="itemName" data-idx="${idx}" list="itl-${idx}" value="${esc(it.itemName||'')}" autocomplete="off" placeholder="Type item or pick"></label><datalist id="itl-${idx}">${(p?.items||[]).map(x=>`<option value="${esc(x.name)}">`).join('')}</datalist>
     ${needSup?`<label>Supplier<select data-item-sup="${idx}"><option value="">Choose supplier…</option>${optList(names.sort((a,b)=>a.localeCompare(b)),it.newSupplier?'':it.supplier)}<option value="__new" ${it.newSupplier?'selected':''}>+ New supplier…</option></select></label>${it.newSupplier?`<label>New supplier name<input data-item-field="supplier" data-idx="${idx}" value="${esc(it.supplier||'')}" placeholder="Supplier name"></label>`:''}`:''}
     </div>
@@ -258,7 +259,7 @@ function saleForm(j){
     <label>Customer<input name="cust" required value="${esc(j?.cust||'')}"></label>
     <label>Phone<input name="phone" value="${esc(j?.phone||'')}"></label>
     <label>Location<input name="loc" value="${esc(j?.loc||'')}"></label>
-    <label>Sale channel<select name="saleChannel">${opts(CHANNELS,ch)}</select></label>
+    <label>Sale channel<select name="saleChannel">${opts(saleChannelMap(),ch)}</select></label>
     <label>Category<select name="jobCategory">${optList(JOB_CATEGORIES,cat)}</select></label>
     <label style="grid-column:span 2">Scope of work<input name="desc" required value="${esc(j?.desc||'')}" placeholder="Auto-filled from sales lines or type custom scope"></label>
     <label>Sale amount incl. VAT (${CUR()})<input name="sale" required inputmode="decimal" value="${esc(j?.sale??'')}"><span class="vat-hint" id="sale-vat-hint">${esc(saleVatHint(j?.sale))}</span></label>
@@ -470,7 +471,7 @@ function vJob(id){
 
   if(j.items&&j.items.length){
     P.sales+=`<h2>Booked sales lines (${j.items.length})</h2>`+tbl(['Product','Category','Item &amp; Variation','Line Narration','Supplier',['Qty','n'],[`Rate (${CUR()})`,'n'],[`Amount (${CUR()})`,'n']],
-      j.items.map(unpackItem).map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(ITEM_CATS[it.category],it.category==='inhouse'?'gold':SUPPLIER_CATS.includes(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(SUPPLIER_CATS.includes(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join(''),'data-nosort');
+      j.items.map(unpackItem).map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(esc(saleCatLabel(it.category)),it.category==='inhouse'?'gold':saleCatNeedsSup(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(saleCatNeedsSup(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join(''),'data-nosort');
   }else{
     P.sales+='<p class="note">No itemized sales lines booked yet. Use <b>Edit sale</b> above to add itemized lines with narration.</p>';
   }
@@ -592,7 +593,7 @@ function costRow(x,canCost){
   const editable=canCost&&(due>0.0005||num(x.total)===0||isAdmin());
   return `<tr class="${flag?'late':''}"><td><b>${esc(x.desc)}</b>${x.narration?`<div style="font-size:12px;margin-top:2px">${esc(x.narration)}</div>`:''}<div class="by">${x.extra?`${EXTRA_KINDS[x.extraKind]||'Extra'} · added ${dtm(x.addedAt)}`:esc(x.cat)}${x.remark?' · '+esc(x.remark):''}</div>${x.extra&&num(x.total)===0?chip('Price needed','amber'):''}${vr>0?`<div>${chip('Variance booked: −'+f(vr),'amber')}</div>`:''}</td><td>${esc(x.supplier||'')}</td><td>${ELEMENTS[elementOf(x)]}</td><td class="n">${x.qty?`${f(x.qty)} ${esc(x.unit||'')} × ${f(x.rate)}`:''}</td><td class="n">${f(x.total)}</td><td class="n">${f(p)}</td><td class="n">${f(due)}</td><td>${status}${flag?'<div>'+chip(flag.label,'red')+'</div>':''}</td><td>${editable?`<button type="button" class="small ghost" data-act="editLine" data-id="${esc(x._id)}">Edit</button> `:''}${isAdmin()&&due>0.0005?`<button type="button" class="small ghost" data-act="directPay" data-id="${esc(x._id)}">Direct pay</button>`:''}</td></tr><tr id="pf-${esc(x._id)}" hidden><td colspan="9"></td></tr>`;
 }
-const catOpts=sel=>{const all=matCats(),list0=sel&&!all.includes(sel)?[sel,...all]:all;return optList(list0,sel)};
+const costCatOpts=sel=>{const all=costCats(),list0=sel&&!all.includes(sel)?[sel,...all]:all;return optList(list0,sel)};
 function lineForm(type,c){
   c=c||{};
   const mats=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),supNames=list('suppliers').map(s=>s.name).filter(Boolean);
@@ -605,11 +606,11 @@ function lineForm(type,c){
   if(type==='material'){
     const matOpts=mats.map(m=>`<option value="${esc(m.name)}">`).join('');
     return `<form class="card" id="lf" data-open data-type="material" ${c._id?`data-id="${esc(c._id)}"`:''}><datalist id="matl">${matOpts}</datalist>${tabs}
-    <div class="tab-pane on" id="lf-main"><div class="grid"><label>Material name<input name="desc" list="matl" required value="${esc(c.desc||'')}" autocomplete="off" placeholder="Type or pick from list"></label><label>Quantity<input name="qty" inputmode="decimal" required value="${esc(c.qty??(c._id?1:''))}"></label><label>Unit<input name="unit" value="${esc(c.unit||'')}" placeholder="m, sheet, pcs, kg"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" required value="${esc(c.rate??'')}"></label><label>Category<select name="cat">${catOpts(c.cat)}</select></label><label>Supplier${supSelect(false)}</label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Specification, invoice ref, color, thickness, delivery note…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p><p class="note" data-newmat hidden>New material — will be added to the material list.</p>${supNew}</div>
+    <div class="tab-pane on" id="lf-main"><div class="grid"><label>Material name<input name="desc" list="matl" required value="${esc(c.desc||'')}" autocomplete="off" placeholder="Type or pick from list"></label><label>Quantity<input name="qty" inputmode="decimal" required value="${esc(c.qty??(c._id?1:''))}"></label><label>Unit<input name="unit" value="${esc(c.unit||'')}" placeholder="m, sheet, pcs, kg"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" required value="${esc(c.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(c.cat)}</select></label><label>Supplier${supSelect(false)}</label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Specification, invoice ref, color, thickness, delivery note…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p><p class="note" data-newmat hidden>New material — will be added to the material list.</p>${supNew}</div>
     <div class="tab-pane" id="lf-adv"><div class="grid">${advFields}</div></div>${foot}</form>`;
   }
   return `<form class="card" id="lf" data-open data-type="third" ${c._id?`data-id="${esc(c._id)}"`:''}>${tabs}
-  <div class="tab-pane on" id="lf-main"><div class="grid"><label>Third-party supplier${supSelect(true)}</label><label>Work given to them<input name="desc" required value="${esc(c.desc||'')}" placeholder="e.g. Steel fabrication / crane rental"></label><label>Cost incl. VAT (${CUR()})<input name="ex" inputmode="decimal" required value="${esc(c.total??'')}"></label><label>Category<select name="cat">${catOpts(c.cat||'Steel Fabrication (Outsourced)')}</select></label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Work scope, quote/invoice ref, agreed terms…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p>${supNew}</div>
+  <div class="tab-pane on" id="lf-main"><div class="grid"><label>Third-party supplier${supSelect(true)}</label><label>Work given to them<input name="desc" required value="${esc(c.desc||'')}" placeholder="e.g. Steel fabrication / crane rental"></label><label>Cost incl. VAT (${CUR()})<input name="ex" inputmode="decimal" required value="${esc(c.total??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(c.cat||'Steel Fabrication (Outsourced)')}</select></label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Work scope, quote/invoice ref, agreed terms…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p>${supNew}</div>
   <div class="tab-pane" id="lf-adv"><div class="grid">${advFields}</div></div>${foot}</form>`;
 }
 const cbPeopleDatalist=()=>{const ps=[...new Set([myName,...Object.values(names),...cashbookList().map(c=>c.holder)].map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));return `<datalist id="cb-people">${ps.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`};
@@ -802,33 +803,41 @@ function vNotices(){
 
 /* ---------- materials & suppliers ---------- */
 let mQ='',mCat='',matPlan=null,supOpen=null,cbOpen=null;
-function matForm(m){m=m||{};return `<form class="card" id="matform" ${m._id?`data-id="${esc(m._id)}" data-open`:''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Category<select name="cat">${catOpts(m.cat)}</select></label></div><div class="act"><button>${m._id?'Save':'Add material'}</button>${m._id?`<button type="button" class="ghost" data-act="cancel">Cancel</button><button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
+function matForm(m){m=m||{};return `<form class="card" id="matform" ${m._id?`data-id="${esc(m._id)}" data-open`:''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(m.cat)}</select></label></div><div class="act"><button>${m._id?'Save':'Add material'}</button>${m._id?`<button type="button" class="ghost" data-act="cancel">Cancel</button><button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
 function vMaterials(){
   if(!hasOpt('viewMaterials')&&!can('master'))return '<p class="lead">Not available for your role.</p>';
   const q=mQ.toLowerCase(),mc=mCat,ms=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),W=can('master');
-  const cats=matCats(),tabs=[['list','Materials List',ms.length]];
+  const cats=costCats(),scats=saleCats(),tabs=[['list','Materials List',ms.length]];
   if(W){tabs.push(['add','+ Add Material'],['import','Import Excel / CSV',matPlan?matPlan.rows.length:null])}
-  tabs.push(['categories','Categories',cats.length],['products','Products & Items',catalog().length]);
+  tabs.push(['costcats','Cost Category',cats.length],['salecats','Sale Category',scats.length],['products','Products & Items',catalog().length]);
   if(!tabs.some(t=>t[0]===F.matTab))F.matTab='list';
   let pane='';
   if(F.matTab==='add'&&W){
     pane=`<h2>Add Material</h2>${matForm()}`;
   }else if(F.matTab==='import'&&W){
-    pane=`<h2>Import Excel / CSV</h2><div class="card"><b>Import your list</b><p class="note">Excel or CSV with columns: Name, Unit, Rate (incl. VAT), Category.</p><input type="file" id="matfile" accept=".xlsx,.xls,.csv">${matPlan?`<p><b>${matPlan.rows.length} materials read</b> (${matPlan.added} new, ${matPlan.rows.length-matPlan.added} updates).</p><div class="bar"><button type="button" data-act="matApply">Import ${matPlan.rows.length}</button><button type="button" class="ghost" data-act="matCancel">Cancel</button></div>`:''}</div>`;
-  }else if(F.matTab==='categories'){
+    pane=`<h2>Import Excel / CSV</h2><div class="card"><b>Import your list</b><p class="note">Excel or CSV with columns: Name, Unit, Rate (incl. VAT), Cost Category.</p><input type="file" id="matfile" accept=".xlsx,.xls,.csv">${matPlan?`<p><b>${matPlan.rows.length} materials read</b> (${matPlan.added} new, ${matPlan.rows.length-matPlan.added} updates).</p><div class="bar"><button type="button" data-act="matApply">Import ${matPlan.rows.length}</button><button type="button" class="ghost" data-act="matCancel">Cancel</button></div>`:''}</div>`;
+  }else if(F.matTab==='costcats'){
     const sc=seesCost(),matCount={},costCount={};
     for(const m of ms)if(m.cat)matCount[m.cat]=(matCount[m.cat]||0)+1;
     if(sc)for(const c of list('costs'))if(c.cat)costCount[c.cat]=(costCount[c.cat]||0)+1;
-    pane=`<div class="section-head"><h2>Material Categories (${cats.length})</h2>${W&&Array.isArray(S.settings.materialCategories)?'<button type="button" class="small ghost" data-act="resetMatCats">Reset defaults</button>':''}</div>`
-      +(W?`<form class="card" id="mcataddform"><div class="grid"><label style="grid-column:span 2">New category name<input name="cat" required placeholder="e.g. Galvanized Pipes, Tension Cables, Glass Balustrades"></label></div><div class="act"><button>+ Add Category</button><span class="note">Appears immediately in Materials, Costing, and Import dropdowns.</span></div></form>`:'')
-      +tbl(['Category','Materials',...(sc?['Cost Lines']:[]),''],cats.map(c=>`<tr><td><b>${esc(c)}</b></td><td>${matCount[c]||0}</td>${sc?`<td>${costCount[c]||0}</td>`:''}<td>${W?`<button type="button" class="small danger" data-act="delMatCat" data-cat="${esc(c)}">Delete</button>`:''}</td></tr>`).join('')||empty(sc?4:3,'No categories.'),'data-nosort');
+    const isCustom=Array.isArray(S.settings.costCategories)||Array.isArray(S.settings.materialCategories);
+    pane=`<div class="section-head"><h2>Cost Categories (${cats.length})</h2>${W&&isCustom?'<button type="button" class="small ghost" data-act="resetCostCats">Reset defaults</button>':''}</div>`
+      +(W?`<form class="card" id="costcataddform"><div class="grid"><label style="grid-column:span 2">New cost category name<input name="cat" required placeholder="e.g. Galvanized Pipes, Tension Cables, Glass Balustrades"></label></div><div class="act"><button>+ Add Cost Category</button><span class="note">Used across Materials, Costing lines, and Excel/CSV Import.</span></div></form>`:'')
+      +tbl(['Cost Category','Materials',...(sc?['Cost Lines']:[]),''],cats.map(c=>`<tr><td><b>${esc(c)}</b></td><td>${matCount[c]||0}</td>${sc?`<td>${costCount[c]||0}</td>`:''}<td>${W?`<button type="button" class="small danger" data-act="delCostCat" data-cat="${esc(c)}">Delete</button>`:''}</td></tr>`).join('')||empty(sc?4:3,'No cost categories.'),'data-nosort');
+  }else if(F.matTab==='salecats'){
+    const usedLine={},usedProd={};
+    for(const j of saleJobs())for(const it of (j.items||[])){const k=lineCat(it);usedLine[k]=(usedLine[k]||0)+1}
+    for(const p of catalog())if(p.cat)usedProd[p.cat]=(usedProd[p.cat]||0)+1;
+    pane=`<div class="section-head"><h2>Sale Categories (${scats.length})</h2>${W&&Array.isArray(S.settings.saleCategories)?'<button type="button" class="small ghost" data-act="resetSaleCats">Reset defaults</button>':''}</div>`
+      +(W?`<form class="card" id="salecataddform"><div class="grid"><label style="grid-column:span 2">New sale category name<input name="label" required placeholder="e.g. AMC / Maintenance, Custom Design, Rental"></label></div><label class="check"><input type="checkbox" name="needSupplier"> Requires supplier on sales booking lines &amp; costing lines</label><div class="act"><button>+ Add Sale Category</button><span class="note">Used across Sales Booking Lines, Products &amp; Items, and Costing Form.</span></div></form>`:'')
+      +tbl(['Sale Category','Key','Supplier Required','Used In',''],scats.map(c=>`<tr><td><b>${esc(c.label)}</b></td><td class="by">${esc(c.key)}</td><td>${c.needSupplier?chip('Supplier required','blue'):chip('In-house / No supplier','gold')}</td><td>${usedLine[c.key]||0} lines${usedProd[c.key]?` · ${usedProd[c.key]} products`:''}</td><td>${W?`<button type="button" class="small danger" data-act="delSaleCat" data-key="${esc(c.key)}">Delete</button>`:''}</td></tr>`).join('')||empty(5,'No sale categories.'),'data-nosort');
   }else if(F.matTab==='products'){
     pane=W
       ?`<h2>Shades Oman Products &amp; Items</h2>${catalogEditor()}`
-      :`<h2>Shades Oman Products &amp; Items</h2>`+tbl(['Product','Default Category','Items &amp; Variations'],catalog().map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.cat?chip(ITEM_CATS[p.cat]||p.cat,p.cat==='inhouse'?'gold':'blue'):'<span class="by">Any category</span>'}</td><td>${p.items.length?p.items.map(x=>`<div><b>${esc(x.name)}</b>${x.sizes?.length?` <span class="by">(${esc(x.sizes.join(', '))})</span>`:''}</div>`).join(''):'<span class="by">No preset items</span>'}</td></tr>`).join('')||empty(3,'No products configured.'),'data-nosort');
+      :`<h2>Shades Oman Products &amp; Items</h2>`+tbl(['Product','Default Sale Category','Items &amp; Variations'],catalog().map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.cat?chip(esc(saleCatLabel(p.cat)),p.cat==='inhouse'?'gold':'blue'):'<span class="by">Any category</span>'}</td><td>${p.items.length?p.items.map(x=>`<div><b>${esc(x.name)}</b>${x.sizes?.length?` <span class="by">(${esc(x.sizes.join(', '))})</span>`:''}</div>`).join(''):'<span class="by">No preset items</span>'}</td></tr>`).join('')||empty(3,'No products configured.'),'data-nosort');
   }else{
-    pane=`${W?'<div id="matedit"></div>':''}<div class="bar"><input id="mq" placeholder="Search materials" value="${esc(mQ)}"><select id="mcat" aria-label="Filter by material category"><option value="">All Categories (${cats.length})</option>${catOpts(mCat)}</select></div>`
-      +tbl(['Material','Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${W?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
+    pane=`${W?'<div id="matedit"></div>':''}<div class="bar"><input id="mq" placeholder="Search materials" value="${esc(mQ)}"><select id="mcat" aria-label="Filter by cost category"><option value="">All Cost Categories (${cats.length})</option>${costCatOpts(mCat)}</select></div>`
+      +tbl(['Material','Cost Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${W?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
   }
   return `<p class="lead">Shades Oman materials master (${ms.length} items) and product catalog reference.</p>${subtabs('matTab',F.matTab,tabs)}${pane}`;
 }
@@ -924,10 +933,10 @@ function buildCostCards(j){
   for(const c of saved)if(!used.has(c._id))take(c.saleLine,null);
   return cards;
 }
-const blankMaterial=key=>({key,costId:null,sub:true,product:'',category:'',itemName:'',variation:'',customSpec:'',narration:'',matCat:matCats()[0]||'Other',unit:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''});
+const blankMaterial=key=>({key,costId:null,sub:true,product:'',category:'',itemName:'',variation:'',customSpec:'',narration:'',matCat:costCats()[0]||'Other',unit:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''});
 const cardTotal=c=>{const a=dec(c.amount);if(a!==null)return r3(a);const r=dec(c.rate);return r===null?null:r3((dec(c.qty)??1)*r)};
 function costCardHtml(c,i,no){
-  const needSup=c.sub||SUPPLIER_CATS.includes(c.category),names=supplierNames();
+  const needSup=c.sub||saleCatNeedsSup(c.category),names=supplierNames(),sm=saleCatMap();
   if(c.supplier&&!c.newSupplier&&!names.includes(c.supplier))names.push(c.supplier);
   const input=(f1,label,extra='')=>`<label>${label}<input data-cc="${i}" data-ccf="${f1}" value="${esc(c[f1]??'')}" ${extra}></label>`;
   const sup=needSup?`<label>Supplier<select data-ccsup="${i}"><option value="">${c.sub?'No supplier':'Choose supplier…'}</option>${optList(names.sort((a,b)=>a.localeCompare(b)),c.newSupplier?'':c.supplier)}<option value="__new" ${c.newSupplier?'selected':''}>+ New supplier…</option></select></label>${c.newSupplier?input('supplier','New supplier name','placeholder="Supplier name"'):''}`:'';
@@ -935,8 +944,8 @@ function costCardHtml(c,i,no){
   const sold=c.sold&&num(c.sold.amount)?` <span class="by">Sold for ${f(c.sold.amount)} ${CUR()}</span>`:'';
   const head=`<div class="prod-item-head"><div class="prod-item-title"><span>${c.sub?'Material':`Line #${no}`}</span>${!c.sub&&c.product?chip(esc(c.product),c.category==='inhouse'?'gold':'blue'):''}${c.costId?chip('Saved','ok'):''}${sold}</div>
     <div class="btn-row">${c.sub?'':`<button type="button" class="small ghost" data-act="ccAddMat" data-i="${i}">+ Material under this</button>`}${c.costId?'':`<button type="button" class="small danger" data-act="ccRemove" data-i="${i}">Remove</button>`}</div></div>`;
-  if(c.sub)return `<div class="prod-item sub-item">${head}<div class="grid">${input('itemName','Material name','list="matl" autocomplete="off" placeholder="Type or pick from list"')}<label>Material category<select data-ccmatcat="${i}">${catOpts(c.matCat)}</select></label>${sup}${money}<label style="grid-column:1/-1">Narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Detail, spec, invoice ref…"></label></div></div>`;
-  return `<div class="prod-item">${head}<div class="grid"><label>Category<select data-cccat="${i}"><option value="">Choose category…</option>${opts(ITEM_CATS,c.category)}</select></label>${input('itemName','Item','placeholder="Item"')}${sup}</div>
+  if(c.sub)return `<div class="prod-item sub-item">${head}<div class="grid">${input('itemName','Material name','list="matl" autocomplete="off" placeholder="Type or pick from list"')}<label>Cost Category<select data-ccmatcat="${i}">${costCatOpts(c.matCat)}</select></label>${sup}${money}<label style="grid-column:1/-1">Narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Detail, spec, invoice ref…"></label></div></div>`;
+  return `<div class="prod-item">${head}<div class="grid"><label>Sale Category<select data-cccat="${i}"><option value="">Choose sale category…</option>${opts(sm,c.category)}</select></label>${input('itemName','Item','placeholder="Item"')}${sup}</div>
     ${c.variation?`<div class="vchips">${chip(esc(c.variation),'gold')}</div>`:''}
     <div class="grid"><label style="grid-column:1/-1">Line narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Cost narration (spec, supplier quote, scope details…)"></label>${money}${input('note','Internal note','placeholder="Optional"')}</div></div>`;
 }
@@ -1036,19 +1045,19 @@ function renderDrawingModal(jobId){
 let catDraft=null,catBase='';
 function catalogEditor(){
   if(!catDraft||JSON.stringify(catDraft)===catBase){catBase=JSON.stringify(catalog());catDraft=JSON.parse(catBase)}
-  const sel=(v,attrs,blank)=>`<select ${attrs}>${blank}${opts(ITEM_CATS,v)}</select>`;
+  const sel=(v,attrs,blank)=>`<select ${attrs}>${blank}${opts(saleCatMap(),v)}</select>`;
   const at=(pi,ii,fl)=>`data-cat-p="${pi}"${ii===null?'':` data-cat-i="${ii}"`} data-cat-f="${fl}"`;
-  return `<form class="card" id="catform"><p class="note">Products pre-select a category on sales lines. Separate sizes / variations with commas.</p>
-  ${catDraft.map((p,pi)=>`<div class="cat-prod"><div class="grid"><label>Product<input ${at(pi,null,'name')} required value="${esc(p.name)}"></label><label>Category${sel(p.cat,at(pi,null,'cat'),'<option value="">Any</option>')}</label>
+  return `<form class="card" id="catform"><p class="note">Products pre-select a Sale Category on sales lines. Separate sizes / variations with commas.</p>
+  ${catDraft.map((p,pi)=>`<div class="cat-prod"><div class="grid"><label>Product<input ${at(pi,null,'name')} required value="${esc(p.name)}"></label><label>Sale Category${sel(p.cat,at(pi,null,'cat'),'<option value="">Any</option>')}</label>
     <div class="act" style="align-self:end"><button type="button" class="small danger" data-act="catDelP" data-p="${pi}">Delete product</button></div></div>
-    ${tbl(['Item','Category','Sizes / variations',''],p.items.map((x,ii)=>`<tr><td><input ${at(pi,ii,'name')} value="${esc(x.name)}" aria-label="Item"></td><td>${sel(x.cat||'',at(pi,ii,'cat'),'<option value="">Same as product</option>')}</td><td><input ${at(pi,ii,'sizes')} value="${esc((x.sizes||[]).join(', '))}" aria-label="Sizes" placeholder="optional"></td><td><button type="button" class="small ghost" data-act="catDelI" data-p="${pi}" data-i="${ii}">Remove</button></td></tr>`).join('')||empty(4,'No items yet.'),'data-nosort')}
+    ${tbl(['Item','Sale Category','Sizes / variations',''],p.items.map((x,ii)=>`<tr><td><input ${at(pi,ii,'name')} value="${esc(x.name)}" aria-label="Item"></td><td>${sel(x.cat||'',at(pi,ii,'cat'),'<option value="">Same as product</option>')}</td><td><input ${at(pi,ii,'sizes')} value="${esc((x.sizes||[]).join(', '))}" aria-label="Sizes" placeholder="optional"></td><td><button type="button" class="small ghost" data-act="catDelI" data-p="${pi}" data-i="${ii}">Remove</button></td></tr>`).join('')||empty(4,'No items yet.'),'data-nosort')}
     <div class="act"><button type="button" class="small ghost" data-act="catAddI" data-p="${pi}">+ Add item</button></div></div>`).join('')}
   <div class="act"><button type="button" class="small ghost" data-act="catAddP">+ Add product</button><button>Save products &amp; items</button><button type="button" class="ghost" data-act="catReset">Discard changes</button></div></form>`;
 }
 function vAdmin(){
   if(!isAdmin())return '<p class="lead">Admin only.</p>';
-  const ids=[...new Set([...Object.keys(S.members),...Object.keys(S.roles)])],log=list('log').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60);
-  const tabs=[['team','Team & Roles',ids.length],['roleopts','Role Options',3],['settings','Settings'],['log','Activity Log',log.length]];
+  const ids=[...new Set([...Object.keys(S.members),...Object.keys(S.roles)])],log=list('log').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60),chs=saleChannels();
+  const tabs=[['team','Team & Roles',ids.length],['roleopts','Role Options',3],['channels','Sales Channels',chs.length],['settings','Settings'],['log','Activity Log',log.length]];
   if(canWrite)tabs.push(['backup','Backup & Restore']);
   if(!tabs.some(t=>t[0]===F.adminTab))F.adminTab='team';
   const roleKeys=['sales','impl','accounts'];
@@ -1059,10 +1068,18 @@ function vAdmin(){
       <form class="card" id="roleoptsform">${tbl(['Option / Permission',['Sales','n'],['Implementation','n'],['Accounts','n'],['Admin','n']],body,'data-nosort').replace(/th class="n"/g,'th style="text-align:center"')}
       <div class="act"><button>Save Role Options</button><button type="button" class="ghost" data-act="resetRoleOpts">Reset to Defaults</button></div></form>`;
   };
+  const channelsHtml=()=>{
+    const jobCount={};
+    for(const j of saleJobs()){const k=channelOf(j);jobCount[k]=(jobCount[k]||0)+1}
+    return `<div class="section-head"><h2>Sales Channels (${chs.length})</h2>${Array.isArray(S.settings.saleChannels)?'<button type="button" class="small ghost" data-act="resetChannels">Reset defaults</button>':''}</div>
+      <form class="card" id="chanaddform"><div class="grid"><label style="grid-column:span 2">New sales channel name<input name="label" required placeholder="e.g. Direct Walk-In, Government Tenders, Online Inquiry"></label></div><div class="act"><button>+ Add Sales Channel</button><span class="note">Used across Sales Booking, Dashboard, Jobs, Commercial Projects, Events, and Cash Flow filters.</span></div></form>`
+      +tbl(['Sales Channel','Key','Jobs',''],chs.map(c=>`<tr><td><b>${esc(c.label)}</b></td><td class="by">${esc(c.key)}</td><td>${jobCount[c.key]||0}</td><td><button type="button" class="small danger" data-act="delChannel" data-key="${esc(c.key)}">Delete</button></td></tr>`).join('')||empty(4,'No sales channels.'),'data-nosort');
+  };
   const panes={
     team:()=>'<h2>Team and roles</h2><p class="note">Open Users in the sidebar footer to create sign-ins and assign roles.</p>'
       +tbl(['Person','First opened','Role'],ids.map(id=>`<tr><td>${id===myId?esc(myName||'You')+' (you)':nm(id)}</td><td>${dtm(S.members[id]?.firstAt)}</td><td>${id===myId&&isOwner?'Admin (owner)':`<select data-role="${esc(id)}" aria-label="Role"><option value="">No access</option>${opts(ROLES,S.roles[id]?.role)}</select>`}</td></tr>`).join('')||empty(3,'Nobody has opened the app yet.')),
     roleopts:roleOptsHtml,
+    channels:channelsHtml,
     settings:()=>`<h2>Settings</h2>
       <form class="card" id="setform"><b>Job time limits (hours)</b><div class="grid" style="margin:8px 0 14px">${Object.entries(SLA_STEPS).map(([k,s])=>`<label>${s.name}, after ${s.from}<input name="${s.key}" inputmode="decimal" required value="${slaHours(k)}"></label>`).join('')}</div><div class="grid"><label>Standard fabrication days<input name="fabDays" inputmode="numeric" required value="${setting('fabDays')}"></label><label>Standard painting / coating days<input name="paintDays" inputmode="numeric" required value="${setting('paintDays')}"></label><label>Standard delivery days from start<input name="deliverDays" inputmode="numeric" required value="${setting('deliverDays')}"></label><label>Countdown starts at<select name="countStart">${opts({first:'First payment on the element',all:'All lines of the element paid'},setting('countStart'))}</select></label><label>Sales VAT % (GP uses Net Sales = Sales ÷ (1 + VAT%))<input name="vatRate" inputmode="decimal" required value="${vatRatePct()}"></label><label>Currency<input name="currency" value="${esc(CUR())}"></label></div><p class="note">Role permissions &amp; cost visibility are configured in the <b>Role Options</b> tab.</p><div class="act"><button>Save settings</button></div></form>`,
     log:()=>`<h2>Activity log</h2>`+tbl(['When','Who','Action','Detail'],log.map(l=>`<tr><td>${dtm(l.at)}</td><td>${byWho(l)}</td><td>${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')||empty(4,'Nothing logged yet.')),

@@ -270,13 +270,28 @@ class TestShadesOmanCRM(unittest.TestCase):
         st_bad_kind, _, _ = self.sales.post_json('/api/upload', {'job': 'SO-1001', 'kind': 'carpentry', 'filename': 'bad.png', 'dataBase64': tiny_png})
         self.assertEqual(st_bad_kind, 400)
 
-        # Implementation can update productCatalog & materialCategories directly, but NOT other settings or empty category list
+        # Implementation can update productCatalog, costCategories & saleCategories directly, but NOT saleChannels, vatRate, or empty lists
         st_cat_ok, res_cat = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}]})
         self.assertEqual(st_cat_ok, 200, res_cat)
-        st_mc_ok, res_mc = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'materialCategories': ['Iron / Mild Steel (MS)', 'Custom Shade Mesh']})
-        self.assertEqual(st_mc_ok, 200, res_mc)
-        st_mc_empty, _ = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'materialCategories': []})
-        self.assertEqual(st_mc_empty, 403)
+        st_cc_ok, res_cc = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'costCategories': ['Iron / Mild Steel (MS)', 'Custom Shade Mesh']})
+        self.assertEqual(st_cc_ok, 200, res_cc)
+        st_cc_empty, _ = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'costCategories': []})
+        self.assertEqual(st_cc_empty, 403)
+        st_sc_ok, res_sc = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'costCategories': ['Iron / Mild Steel (MS)', 'Custom Shade Mesh'], 'saleCategories': [{'key': 'inhouse', 'label': 'In-House', 'needSupplier': False}, {'key': 'amc', 'label': 'AMC / Maintenance', 'needSupplier': False}]})
+        self.assertEqual(st_sc_ok, 200, res_sc)
+        st_sc_empty, _ = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'saleCategories': []})
+        self.assertEqual(st_sc_empty, 403)
+        st_ch_denied, _ = self.impl.write('set', 'meta/settings', {'saleChannels': [{'key': 'direct', 'label': 'Direct Walk-In'}]})
+        self.assertEqual(st_ch_denied, 403)
+        # Admin can add a custom sales channel and Sales can book with that custom channel & custom sale category
+        self.assertEqual(self.admin.write('update', 'meta/settings', {'saleChannels': [{'key': 'standard', 'label': 'Standard Sales'}, {'key': 'direct', 'label': 'Direct Walk-In'}]})[0], 200)
+        st_custom_job, res_cj = self.sales.write('set', 'jobs/SO-9001', {
+            'job': 'SO-9001', 'cust': 'Walk-In Client', 'desc': 'AMC check', 'sale': 105,
+            'saleChannel': 'direct', 'jobCategory': 'Residential',
+            'items': [{'product': 'Car Parking Shades', 'category': 'amc', 'qty': 1, 'rate': 105, 'amount': 105}],
+            'bookedAt': '2026-12-28T13:00:00Z', 'status': 'In progress', 'statusManual': True,
+        })
+        self.assertEqual(st_custom_job, 200, res_cj)
         st_cat_bad, _ = self.impl.write('set', 'meta/settings', {'productCatalog': [{'name': 'Car Parking Shades', 'cat': 'inhouse', 'items': []}], 'vatRate': 10})
         self.assertEqual(st_cat_bad, 403)
         st_ro_bad, _ = self.impl.write('set', 'meta/settings', {'roleOptions': {'sales': ['seeCost'], 'impl': [], 'accounts': []}})
@@ -408,8 +423,10 @@ class TestShadesOmanCRM(unittest.TestCase):
         self.assertIn('Payment Ledger', script)
         self.assertNotIn('Cashbook Ledger', script)
         self.assertNotIn('goAdminCatalog', script)
-        for token in ('matCats', 'mcataddform', 'delMatCat', 'ROLE_OPT_GROUPS', 'roleopts', 'roleoptsform', 'resetRoleOpts'):
+        for token in ('costCats', 'costcataddform', 'delCostCat', 'saleCats', 'salecataddform', 'delSaleCat', 'saleChannels', 'chanaddform', 'delChannel', 'ROLE_OPT_GROUPS', 'roleopts', 'roleoptsform', 'resetRoleOpts'):
             self.assertIn(token, script, token)
+        for old_tok in ('matCats', 'mcataddform', 'delMatCat'):
+            self.assertNotIn(old_tok, script, old_tok)
         # Verify Accounts Booking removed from frontend & backend
         for removed in ('Accounts Booking', 'vBooking', 'BOOK_KINDS', 'bookIt', 'accBadge'):
             self.assertNotIn(removed, script, removed)

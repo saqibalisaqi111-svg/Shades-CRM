@@ -444,10 +444,19 @@ const JOB_STATUSES=['Awaiting Costing','Costed / Material Order','In Fabrication
 const STATUS_TONES={'Awaiting Costing':'amber','Costed / Material Order':'blue','In Fabrication':'gold','In Painting / Coating':'blue','Ready for Delivery':'ok','Delivered':'ok','In Installation':'blue','Installed / Handover':'ok','On Hold':'red','Completed':'ok'};
 const DRAWING_EXTS=['.png','.jpg','.jpeg','.webp','.gif','.pdf','.dwg','.dxf'];
 const METHODS=['Bank transfer','Cash','Cheque','Petty cash'];
-const CHANNELS={standard:'Standard Sales',commercial_admin:'Commercial Sales Admin',sales_admin:'Sales By Admin'};
+const DEFAULT_SALE_CHANNELS=[
+  {key:'standard',label:'Standard Sales'},
+  {key:'commercial_admin',label:'Commercial Sales Admin'},
+  {key:'sales_admin',label:'Sales By Admin'}
+];
 const JOB_CATEGORIES=['Commercial Projects','Events','Residential','3rd Party Goods','General'];
-const ITEM_CATS={inhouse:'In-House Fabrication',thirdparty:'3rd Party',showroom:'Showroom',svc_in:'Services In-house',svc_out:'Services Outsource'};
-const SUPPLIER_CATS=['thirdparty','svc_out'];
+const DEFAULT_SALE_CATS=[
+  {key:'inhouse',label:'In-House Fabrication',needSupplier:false},
+  {key:'thirdparty',label:'3rd Party',needSupplier:true},
+  {key:'showroom',label:'Showroom',needSupplier:false},
+  {key:'svc_in',label:'Services In-house',needSupplier:false},
+  {key:'svc_out',label:'Services Outsource',needSupplier:true}
+];
 const DEFAULT_CATALOG=[
   {name:'Parking Shades',cat:'inhouse',items:[
     {name:'Cantilever Shade',sizes:['1 Bay','2 Bay','4 Bay','6 Bay','Custom Size']},
@@ -472,9 +481,15 @@ const DEFAULT_CATALOG=[
   {name:'Commercial & Event Services',cat:'svc_out',items:[]}
 ];
 const catalog=()=>Array.isArray(S.settings.productCatalog)&&S.settings.productCatalog.length?S.settings.productCatalog:DEFAULT_CATALOG;
-const matCats=()=>Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
+const costCats=()=>Array.isArray(S.settings.costCategories)&&S.settings.costCategories.length?S.settings.costCategories:Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
+const saleCats=()=>Array.isArray(S.settings.saleCategories)&&S.settings.saleCategories.length?S.settings.saleCategories:DEFAULT_SALE_CATS;
+const saleCatMap=()=>Object.fromEntries(saleCats().map(c=>[c.key,c.label]));
+const saleCatLabel=k=>saleCatMap()[k]||k||'';
+const saleCatNeedsSup=k=>!!saleCats().find(c=>c.key===k)?.needSupplier;
+const saleChannels=()=>Array.isArray(S.settings.saleChannels)&&S.settings.saleChannels.length?S.settings.saleChannels:DEFAULT_SALE_CHANNELS;
+const saleChannelMap=()=>Object.fromEntries(saleChannels().map(c=>[c.key,c.label]));
 const catalogProduct=name=>catalog().find(p=>p.name===name);
-const lineCat=it=>ITEM_CATS[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':'inhouse';
+const lineCat=it=>saleCatMap()[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':(saleCats()[0]?.key||'inhouse');
 const DEFAULTS={slaCostHours:12,slaOrderHours:48,slaRequestHours:12,fabDays:10,paintDays:3,deliverDays:25,countStart:'first',salesSeesCost:false,brand:'Shades Oman CRM',currency:'OMR',vatRate:5};
 const COLS=['jobs','stages','costs','payments','suppliers','materials','requests','receipts','log','cashbooks','extras','variances'];
 const EXTRA_KINDS={material:'Extra Material',delivery:'Delivery / Crane',fixing:'Fixing / Site Work',other:'Other Extra'};
@@ -614,8 +629,8 @@ function elementOf(c){
   return 'fab';
 }
 const typeOf=c=>c.type||(c.cat==='Steel Fabrication (Outsourced)'||c.cat==='Outsourced fabrication'||c.cat==='3rd Party Goods (Finished)'||(c.supplier&&!c.materialId)?'third':'material');
-const channelOf=j=>CHANNELS[j?.saleChannel]?j.saleChannel:'standard';
-const channelLabel=j=>CHANNELS[channelOf(j)];
+const channelOf=j=>{const m=saleChannelMap();return m[j?.saleChannel]?j.saleChannel:(saleChannels()[0]?.key||'standard')};
+const channelLabel=j=>saleChannelMap()[j?.saleChannel]||saleChannelMap()[channelOf(j)]||j?.saleChannel||'Standard Sales';
 const categoryOf=j=>JOB_CATEGORIES.includes(j?.jobCategory)?j.jobCategory:'General';
 function itemsSummaryText(items){
   return (items||[]).map(it=>{
@@ -982,7 +997,7 @@ function cashbookLedger(cb){
 const chip=(t,cls)=>`<span class="chip ${cls||''}">${t}</span>`;
 const costChip=j=>{const c=costingState(j);return chip(c.label,c.done?(c.late?'amber':'ok'):c.level===3?'crit':c.level===2||c.recost?'amber':'')+(!c.done&&c.age?`<div class="by">${dur(c.age)} since ${c.recost?'reopened':'booking'}</div>`:'')};
 const schedChip=j=>{const s=scheduleState(j);return chip(s.label,s.cls)+(s.reasons.length?`<div class="by">${s.reasons.map(esc).join('<br>')}</div>`:'')};
-const chanChip=j=>{const ch=channelOf(j);return chip(CHANNELS[ch],ch==='commercial_admin'?'blue':ch==='sales_admin'?'gold':'')};
+const chanChip=j=>{const ch=channelOf(j);return chip(channelLabel(j),ch==='commercial_admin'?'blue':ch==='sales_admin'?'gold':'')};
 const catChip=j=>chip(categoryOf(j),categoryOf(j)==='Commercial Projects'?'blue':categoryOf(j)==='Events'?'gold':'');
 const statusChip=st=>chip(esc(st||'—'),statusTone(st));
 const drawingUrl=(job,id)=>window.crmFiles?window.crmFiles.url(job,id):'/api/file?job='+encodeURIComponent(job)+'&id='+encodeURIComponent(id);
@@ -1037,7 +1052,7 @@ const F={
 };
 const inRange=d=>(!F.from||(d&&d>=F.from))&&(!F.to||(d&&d<=F.to));
 const matchCC=(j,ch='chan',cat='cat')=>(F[ch]==='all'||channelOf(j)===F[ch])&&(F[cat]==='all'||categoryOf(j)===F[cat]);
-const chanSelect=(key='chan')=>`<label>Channel <select data-filter="${key}" aria-label="Channel">${opts({all:'All Channels',...CHANNELS},F[key])}</select></label>`;
+const chanSelect=(key='chan')=>`<label>Channel <select data-filter="${key}" aria-label="Channel">${opts({all:'All Channels',...saleChannelMap()},F[key])}</select></label>`;
 const catSelect=(key='cat')=>`<label>Category <select data-filter="${key}" aria-label="Category"><option value="all" ${F[key]==='all'?'selected':''}>All Categories</option>${optList(JOB_CATEGORIES,F[key])}</select></label>`;
 const periodSelect=()=>`<label>Period <select data-filter="period" aria-label="Period">${opts({all:'All dates',month:'This month',30:'Last 30 days',custom:'Custom range'},F.period)}</select></label>${F.period==='custom'?`<label>From <input type="date" data-filter="from" value="${F.from}"></label><label>To <input type="date" data-filter="to" value="${F.to}"></label>`:''}`;
 
@@ -1179,30 +1194,31 @@ const saleStageRow=(name,gate,s)=>{s=s||{};return `<tr data-row data-id="${esc(s
 let saleItems=[],salePresetCat='',saleDescManual=false,saleAmtManual=false;
 const supplierNames=()=>[...new Set(list('suppliers').map(s=>String(s.name||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const catItem=it=>{const n=String(it.itemName||'').trim().toLowerCase();return n?(catalogProduct(it.product)?.items||[]).find(x=>String(x.name).toLowerCase()===n):null};
-const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0];return {product:p.name,category:ITEM_CATS[p.cat]?p.cat:'inhouse',itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
+const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0],sm=saleCatMap(),fb=saleCats()[0]?.key||'inhouse';return {product:p.name,category:sm[p.cat]?p.cat:fb,itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
 function unpackItem(it){
+  const sm=saleCatMap();
   return {
     ...(it.lid?{lid:it.lid}:{}),
     product:it.product||catalog()[0].name,
-    category:ITEM_CATS[it.category]?it.category:lineCat(it),
+    category:sm[it.category]?it.category:lineCat(it),
     itemName:it.itemName||'',variation:it.variation||'',customSpec:it.customSpec||'',
     narration:it.narration||'',supplier:it.supplier||'',newSupplier:false,
     qty:it.qty??1,rate:it.rate??'',amount:it.amount??'',note:it.note||''
   };
 }
 function packItem(it){
-  const qty=dec(it.qty)??1,rate=dec(it.rate),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?r3(qty*rate):0),cat=ITEM_CATS[it.category]?it.category:'inhouse',sup=String(it.supplier||'').trim();
-  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(SUPPLIER_CATS.includes(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3(amount/qty):0),amount,note:String(it.note||'').trim()};
+  const qty=dec(it.qty)??1,rate=dec(it.rate),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?r3(qty*rate):0),sm=saleCatMap(),cat=sm[it.category]?it.category:(saleCats()[0]?.key||'inhouse'),sup=String(it.supplier||'').trim();
+  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(saleCatNeedsSup(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3(amount/qty):0),amount,note:String(it.note||'').trim()};
 }
 function renderSaleItemCard(it,idx){
-  const p=catalogProduct(it.product),ci=catItem(it),sizes=ci?.sizes||[],needSup=SUPPLIER_CATS.includes(it.category);
+  const p=catalogProduct(it.product),ci=catItem(it),sizes=ci?.sizes||[],needSup=saleCatNeedsSup(it.category),sm=saleCatMap();
   const prods=catalog().map(x=>x.name);if(it.product&&!prods.includes(it.product))prods.push(it.product);
   const names=supplierNames();if(it.supplier&&!it.newSupplier&&!names.includes(it.supplier))names.push(it.supplier);
   return `<div class="prod-item" data-item-idx="${idx}"><div class="prod-item-head"><div class="prod-item-title"><span>Line #${idx+1}</span>
     <select data-item-prod="${idx}" aria-label="Product">${prods.map(k=>`<option value="${esc(k)}" ${k===it.product?'selected':''}>${esc(k)}</option>`).join('')}</select></div>
     <button type="button" class="small danger" data-act="rmSaleItem" data-idx="${idx}">Remove line</button></div>
     <div class="grid">
-    <label>Category<select data-item-cat="${idx}" required><option value="">Choose category…</option>${opts(ITEM_CATS,it.category)}</select></label>
+    <label>Sale Category<select data-item-cat="${idx}" required><option value="">Choose sale category…</option>${opts(sm,it.category)}</select></label>
     <label>Item<input data-item-field="itemName" data-idx="${idx}" list="itl-${idx}" value="${esc(it.itemName||'')}" autocomplete="off" placeholder="Type item or pick"></label><datalist id="itl-${idx}">${(p?.items||[]).map(x=>`<option value="${esc(x.name)}">`).join('')}</datalist>
     ${needSup?`<label>Supplier<select data-item-sup="${idx}"><option value="">Choose supplier…</option>${optList(names.sort((a,b)=>a.localeCompare(b)),it.newSupplier?'':it.supplier)}<option value="__new" ${it.newSupplier?'selected':''}>+ New supplier…</option></select></label>${it.newSupplier?`<label>New supplier name<input data-item-field="supplier" data-idx="${idx}" value="${esc(it.supplier||'')}" placeholder="Supplier name"></label>`:''}`:''}
     </div>
@@ -1238,7 +1254,7 @@ function saleForm(j){
     <label>Customer<input name="cust" required value="${esc(j?.cust||'')}"></label>
     <label>Phone<input name="phone" value="${esc(j?.phone||'')}"></label>
     <label>Location<input name="loc" value="${esc(j?.loc||'')}"></label>
-    <label>Sale channel<select name="saleChannel">${opts(CHANNELS,ch)}</select></label>
+    <label>Sale channel<select name="saleChannel">${opts(saleChannelMap(),ch)}</select></label>
     <label>Category<select name="jobCategory">${optList(JOB_CATEGORIES,cat)}</select></label>
     <label style="grid-column:span 2">Scope of work<input name="desc" required value="${esc(j?.desc||'')}" placeholder="Auto-filled from sales lines or type custom scope"></label>
     <label>Sale amount incl. VAT (${CUR()})<input name="sale" required inputmode="decimal" value="${esc(j?.sale??'')}"><span class="vat-hint" id="sale-vat-hint">${esc(saleVatHint(j?.sale))}</span></label>
@@ -1450,7 +1466,7 @@ function vJob(id){
 
   if(j.items&&j.items.length){
     P.sales+=`<h2>Booked sales lines (${j.items.length})</h2>`+tbl(['Product','Category','Item &amp; Variation','Line Narration','Supplier',['Qty','n'],[`Rate (${CUR()})`,'n'],[`Amount (${CUR()})`,'n']],
-      j.items.map(unpackItem).map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(ITEM_CATS[it.category],it.category==='inhouse'?'gold':SUPPLIER_CATS.includes(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(SUPPLIER_CATS.includes(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join(''),'data-nosort');
+      j.items.map(unpackItem).map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(esc(saleCatLabel(it.category)),it.category==='inhouse'?'gold':saleCatNeedsSup(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(saleCatNeedsSup(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join(''),'data-nosort');
   }else{
     P.sales+='<p class="note">No itemized sales lines booked yet. Use <b>Edit sale</b> above to add itemized lines with narration.</p>';
   }
@@ -1572,7 +1588,7 @@ function costRow(x,canCost){
   const editable=canCost&&(due>0.0005||num(x.total)===0||isAdmin());
   return `<tr class="${flag?'late':''}"><td><b>${esc(x.desc)}</b>${x.narration?`<div style="font-size:12px;margin-top:2px">${esc(x.narration)}</div>`:''}<div class="by">${x.extra?`${EXTRA_KINDS[x.extraKind]||'Extra'} · added ${dtm(x.addedAt)}`:esc(x.cat)}${x.remark?' · '+esc(x.remark):''}</div>${x.extra&&num(x.total)===0?chip('Price needed','amber'):''}${vr>0?`<div>${chip('Variance booked: −'+f(vr),'amber')}</div>`:''}</td><td>${esc(x.supplier||'')}</td><td>${ELEMENTS[elementOf(x)]}</td><td class="n">${x.qty?`${f(x.qty)} ${esc(x.unit||'')} × ${f(x.rate)}`:''}</td><td class="n">${f(x.total)}</td><td class="n">${f(p)}</td><td class="n">${f(due)}</td><td>${status}${flag?'<div>'+chip(flag.label,'red')+'</div>':''}</td><td>${editable?`<button type="button" class="small ghost" data-act="editLine" data-id="${esc(x._id)}">Edit</button> `:''}${isAdmin()&&due>0.0005?`<button type="button" class="small ghost" data-act="directPay" data-id="${esc(x._id)}">Direct pay</button>`:''}</td></tr><tr id="pf-${esc(x._id)}" hidden><td colspan="9"></td></tr>`;
 }
-const catOpts=sel=>{const all=matCats(),list0=sel&&!all.includes(sel)?[sel,...all]:all;return optList(list0,sel)};
+const costCatOpts=sel=>{const all=costCats(),list0=sel&&!all.includes(sel)?[sel,...all]:all;return optList(list0,sel)};
 function lineForm(type,c){
   c=c||{};
   const mats=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),supNames=list('suppliers').map(s=>s.name).filter(Boolean);
@@ -1585,11 +1601,11 @@ function lineForm(type,c){
   if(type==='material'){
     const matOpts=mats.map(m=>`<option value="${esc(m.name)}">`).join('');
     return `<form class="card" id="lf" data-open data-type="material" ${c._id?`data-id="${esc(c._id)}"`:''}><datalist id="matl">${matOpts}</datalist>${tabs}
-    <div class="tab-pane on" id="lf-main"><div class="grid"><label>Material name<input name="desc" list="matl" required value="${esc(c.desc||'')}" autocomplete="off" placeholder="Type or pick from list"></label><label>Quantity<input name="qty" inputmode="decimal" required value="${esc(c.qty??(c._id?1:''))}"></label><label>Unit<input name="unit" value="${esc(c.unit||'')}" placeholder="m, sheet, pcs, kg"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" required value="${esc(c.rate??'')}"></label><label>Category<select name="cat">${catOpts(c.cat)}</select></label><label>Supplier${supSelect(false)}</label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Specification, invoice ref, color, thickness, delivery note…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p><p class="note" data-newmat hidden>New material — will be added to the material list.</p>${supNew}</div>
+    <div class="tab-pane on" id="lf-main"><div class="grid"><label>Material name<input name="desc" list="matl" required value="${esc(c.desc||'')}" autocomplete="off" placeholder="Type or pick from list"></label><label>Quantity<input name="qty" inputmode="decimal" required value="${esc(c.qty??(c._id?1:''))}"></label><label>Unit<input name="unit" value="${esc(c.unit||'')}" placeholder="m, sheet, pcs, kg"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" required value="${esc(c.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(c.cat)}</select></label><label>Supplier${supSelect(false)}</label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Specification, invoice ref, color, thickness, delivery note…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p><p class="note" data-newmat hidden>New material — will be added to the material list.</p>${supNew}</div>
     <div class="tab-pane" id="lf-adv"><div class="grid">${advFields}</div></div>${foot}</form>`;
   }
   return `<form class="card" id="lf" data-open data-type="third" ${c._id?`data-id="${esc(c._id)}"`:''}>${tabs}
-  <div class="tab-pane on" id="lf-main"><div class="grid"><label>Third-party supplier${supSelect(true)}</label><label>Work given to them<input name="desc" required value="${esc(c.desc||'')}" placeholder="e.g. Steel fabrication / crane rental"></label><label>Cost incl. VAT (${CUR()})<input name="ex" inputmode="decimal" required value="${esc(c.total??'')}"></label><label>Category<select name="cat">${catOpts(c.cat||'Steel Fabrication (Outsourced)')}</select></label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Work scope, quote/invoice ref, agreed terms…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p>${supNew}</div>
+  <div class="tab-pane on" id="lf-main"><div class="grid"><label>Third-party supplier${supSelect(true)}</label><label>Work given to them<input name="desc" required value="${esc(c.desc||'')}" placeholder="e.g. Steel fabrication / crane rental"></label><label>Cost incl. VAT (${CUR()})<input name="ex" inputmode="decimal" required value="${esc(c.total??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(c.cat||'Steel Fabrication (Outsourced)')}</select></label><label style="grid-column:1/-1">Line narration<input name="narration" value="${esc(c.narration||'')}" placeholder="Work scope, quote/invoice ref, agreed terms…"></label></div><p class="note">Enter cost <b>inclusive of VAT</b> — no VAT segregation required.</p>${supNew}</div>
   <div class="tab-pane" id="lf-adv"><div class="grid">${advFields}</div></div>${foot}</form>`;
 }
 const cbPeopleDatalist=()=>{const ps=[...new Set([myName,...Object.values(names),...cashbookList().map(c=>c.holder)].map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));return `<datalist id="cb-people">${ps.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`};
@@ -1782,33 +1798,41 @@ function vNotices(){
 
 /* ---------- materials & suppliers ---------- */
 let mQ='',mCat='',matPlan=null,supOpen=null,cbOpen=null;
-function matForm(m){m=m||{};return `<form class="card" id="matform" ${m._id?`data-id="${esc(m._id)}" data-open`:''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Category<select name="cat">${catOpts(m.cat)}</select></label></div><div class="act"><button>${m._id?'Save':'Add material'}</button>${m._id?`<button type="button" class="ghost" data-act="cancel">Cancel</button><button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
+function matForm(m){m=m||{};return `<form class="card" id="matform" ${m._id?`data-id="${esc(m._id)}" data-open`:''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(m.cat)}</select></label></div><div class="act"><button>${m._id?'Save':'Add material'}</button>${m._id?`<button type="button" class="ghost" data-act="cancel">Cancel</button><button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
 function vMaterials(){
   if(!hasOpt('viewMaterials')&&!can('master'))return '<p class="lead">Not available for your role.</p>';
   const q=mQ.toLowerCase(),mc=mCat,ms=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),W=can('master');
-  const cats=matCats(),tabs=[['list','Materials List',ms.length]];
+  const cats=costCats(),scats=saleCats(),tabs=[['list','Materials List',ms.length]];
   if(W){tabs.push(['add','+ Add Material'],['import','Import Excel / CSV',matPlan?matPlan.rows.length:null])}
-  tabs.push(['categories','Categories',cats.length],['products','Products & Items',catalog().length]);
+  tabs.push(['costcats','Cost Category',cats.length],['salecats','Sale Category',scats.length],['products','Products & Items',catalog().length]);
   if(!tabs.some(t=>t[0]===F.matTab))F.matTab='list';
   let pane='';
   if(F.matTab==='add'&&W){
     pane=`<h2>Add Material</h2>${matForm()}`;
   }else if(F.matTab==='import'&&W){
-    pane=`<h2>Import Excel / CSV</h2><div class="card"><b>Import your list</b><p class="note">Excel or CSV with columns: Name, Unit, Rate (incl. VAT), Category.</p><input type="file" id="matfile" accept=".xlsx,.xls,.csv">${matPlan?`<p><b>${matPlan.rows.length} materials read</b> (${matPlan.added} new, ${matPlan.rows.length-matPlan.added} updates).</p><div class="bar"><button type="button" data-act="matApply">Import ${matPlan.rows.length}</button><button type="button" class="ghost" data-act="matCancel">Cancel</button></div>`:''}</div>`;
-  }else if(F.matTab==='categories'){
+    pane=`<h2>Import Excel / CSV</h2><div class="card"><b>Import your list</b><p class="note">Excel or CSV with columns: Name, Unit, Rate (incl. VAT), Cost Category.</p><input type="file" id="matfile" accept=".xlsx,.xls,.csv">${matPlan?`<p><b>${matPlan.rows.length} materials read</b> (${matPlan.added} new, ${matPlan.rows.length-matPlan.added} updates).</p><div class="bar"><button type="button" data-act="matApply">Import ${matPlan.rows.length}</button><button type="button" class="ghost" data-act="matCancel">Cancel</button></div>`:''}</div>`;
+  }else if(F.matTab==='costcats'){
     const sc=seesCost(),matCount={},costCount={};
     for(const m of ms)if(m.cat)matCount[m.cat]=(matCount[m.cat]||0)+1;
     if(sc)for(const c of list('costs'))if(c.cat)costCount[c.cat]=(costCount[c.cat]||0)+1;
-    pane=`<div class="section-head"><h2>Material Categories (${cats.length})</h2>${W&&Array.isArray(S.settings.materialCategories)?'<button type="button" class="small ghost" data-act="resetMatCats">Reset defaults</button>':''}</div>`
-      +(W?`<form class="card" id="mcataddform"><div class="grid"><label style="grid-column:span 2">New category name<input name="cat" required placeholder="e.g. Galvanized Pipes, Tension Cables, Glass Balustrades"></label></div><div class="act"><button>+ Add Category</button><span class="note">Appears immediately in Materials, Costing, and Import dropdowns.</span></div></form>`:'')
-      +tbl(['Category','Materials',...(sc?['Cost Lines']:[]),''],cats.map(c=>`<tr><td><b>${esc(c)}</b></td><td>${matCount[c]||0}</td>${sc?`<td>${costCount[c]||0}</td>`:''}<td>${W?`<button type="button" class="small danger" data-act="delMatCat" data-cat="${esc(c)}">Delete</button>`:''}</td></tr>`).join('')||empty(sc?4:3,'No categories.'),'data-nosort');
+    const isCustom=Array.isArray(S.settings.costCategories)||Array.isArray(S.settings.materialCategories);
+    pane=`<div class="section-head"><h2>Cost Categories (${cats.length})</h2>${W&&isCustom?'<button type="button" class="small ghost" data-act="resetCostCats">Reset defaults</button>':''}</div>`
+      +(W?`<form class="card" id="costcataddform"><div class="grid"><label style="grid-column:span 2">New cost category name<input name="cat" required placeholder="e.g. Galvanized Pipes, Tension Cables, Glass Balustrades"></label></div><div class="act"><button>+ Add Cost Category</button><span class="note">Used across Materials, Costing lines, and Excel/CSV Import.</span></div></form>`:'')
+      +tbl(['Cost Category','Materials',...(sc?['Cost Lines']:[]),''],cats.map(c=>`<tr><td><b>${esc(c)}</b></td><td>${matCount[c]||0}</td>${sc?`<td>${costCount[c]||0}</td>`:''}<td>${W?`<button type="button" class="small danger" data-act="delCostCat" data-cat="${esc(c)}">Delete</button>`:''}</td></tr>`).join('')||empty(sc?4:3,'No cost categories.'),'data-nosort');
+  }else if(F.matTab==='salecats'){
+    const usedLine={},usedProd={};
+    for(const j of saleJobs())for(const it of (j.items||[])){const k=lineCat(it);usedLine[k]=(usedLine[k]||0)+1}
+    for(const p of catalog())if(p.cat)usedProd[p.cat]=(usedProd[p.cat]||0)+1;
+    pane=`<div class="section-head"><h2>Sale Categories (${scats.length})</h2>${W&&Array.isArray(S.settings.saleCategories)?'<button type="button" class="small ghost" data-act="resetSaleCats">Reset defaults</button>':''}</div>`
+      +(W?`<form class="card" id="salecataddform"><div class="grid"><label style="grid-column:span 2">New sale category name<input name="label" required placeholder="e.g. AMC / Maintenance, Custom Design, Rental"></label></div><label class="check"><input type="checkbox" name="needSupplier"> Requires supplier on sales booking lines &amp; costing lines</label><div class="act"><button>+ Add Sale Category</button><span class="note">Used across Sales Booking Lines, Products &amp; Items, and Costing Form.</span></div></form>`:'')
+      +tbl(['Sale Category','Key','Supplier Required','Used In',''],scats.map(c=>`<tr><td><b>${esc(c.label)}</b></td><td class="by">${esc(c.key)}</td><td>${c.needSupplier?chip('Supplier required','blue'):chip('In-house / No supplier','gold')}</td><td>${usedLine[c.key]||0} lines${usedProd[c.key]?` · ${usedProd[c.key]} products`:''}</td><td>${W?`<button type="button" class="small danger" data-act="delSaleCat" data-key="${esc(c.key)}">Delete</button>`:''}</td></tr>`).join('')||empty(5,'No sale categories.'),'data-nosort');
   }else if(F.matTab==='products'){
     pane=W
       ?`<h2>Shades Oman Products &amp; Items</h2>${catalogEditor()}`
-      :`<h2>Shades Oman Products &amp; Items</h2>`+tbl(['Product','Default Category','Items &amp; Variations'],catalog().map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.cat?chip(ITEM_CATS[p.cat]||p.cat,p.cat==='inhouse'?'gold':'blue'):'<span class="by">Any category</span>'}</td><td>${p.items.length?p.items.map(x=>`<div><b>${esc(x.name)}</b>${x.sizes?.length?` <span class="by">(${esc(x.sizes.join(', '))})</span>`:''}</div>`).join(''):'<span class="by">No preset items</span>'}</td></tr>`).join('')||empty(3,'No products configured.'),'data-nosort');
+      :`<h2>Shades Oman Products &amp; Items</h2>`+tbl(['Product','Default Sale Category','Items &amp; Variations'],catalog().map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.cat?chip(esc(saleCatLabel(p.cat)),p.cat==='inhouse'?'gold':'blue'):'<span class="by">Any category</span>'}</td><td>${p.items.length?p.items.map(x=>`<div><b>${esc(x.name)}</b>${x.sizes?.length?` <span class="by">(${esc(x.sizes.join(', '))})</span>`:''}</div>`).join(''):'<span class="by">No preset items</span>'}</td></tr>`).join('')||empty(3,'No products configured.'),'data-nosort');
   }else{
-    pane=`${W?'<div id="matedit"></div>':''}<div class="bar"><input id="mq" placeholder="Search materials" value="${esc(mQ)}"><select id="mcat" aria-label="Filter by material category"><option value="">All Categories (${cats.length})</option>${catOpts(mCat)}</select></div>`
-      +tbl(['Material','Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${W?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
+    pane=`${W?'<div id="matedit"></div>':''}<div class="bar"><input id="mq" placeholder="Search materials" value="${esc(mQ)}"><select id="mcat" aria-label="Filter by cost category"><option value="">All Cost Categories (${cats.length})</option>${costCatOpts(mCat)}</select></div>`
+      +tbl(['Material','Cost Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${W?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
   }
   return `<p class="lead">Shades Oman materials master (${ms.length} items) and product catalog reference.</p>${subtabs('matTab',F.matTab,tabs)}${pane}`;
 }
@@ -1904,10 +1928,10 @@ function buildCostCards(j){
   for(const c of saved)if(!used.has(c._id))take(c.saleLine,null);
   return cards;
 }
-const blankMaterial=key=>({key,costId:null,sub:true,product:'',category:'',itemName:'',variation:'',customSpec:'',narration:'',matCat:matCats()[0]||'Other',unit:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''});
+const blankMaterial=key=>({key,costId:null,sub:true,product:'',category:'',itemName:'',variation:'',customSpec:'',narration:'',matCat:costCats()[0]||'Other',unit:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''});
 const cardTotal=c=>{const a=dec(c.amount);if(a!==null)return r3(a);const r=dec(c.rate);return r===null?null:r3((dec(c.qty)??1)*r)};
 function costCardHtml(c,i,no){
-  const needSup=c.sub||SUPPLIER_CATS.includes(c.category),names=supplierNames();
+  const needSup=c.sub||saleCatNeedsSup(c.category),names=supplierNames(),sm=saleCatMap();
   if(c.supplier&&!c.newSupplier&&!names.includes(c.supplier))names.push(c.supplier);
   const input=(f1,label,extra='')=>`<label>${label}<input data-cc="${i}" data-ccf="${f1}" value="${esc(c[f1]??'')}" ${extra}></label>`;
   const sup=needSup?`<label>Supplier<select data-ccsup="${i}"><option value="">${c.sub?'No supplier':'Choose supplier…'}</option>${optList(names.sort((a,b)=>a.localeCompare(b)),c.newSupplier?'':c.supplier)}<option value="__new" ${c.newSupplier?'selected':''}>+ New supplier…</option></select></label>${c.newSupplier?input('supplier','New supplier name','placeholder="Supplier name"'):''}`:'';
@@ -1915,8 +1939,8 @@ function costCardHtml(c,i,no){
   const sold=c.sold&&num(c.sold.amount)?` <span class="by">Sold for ${f(c.sold.amount)} ${CUR()}</span>`:'';
   const head=`<div class="prod-item-head"><div class="prod-item-title"><span>${c.sub?'Material':`Line #${no}`}</span>${!c.sub&&c.product?chip(esc(c.product),c.category==='inhouse'?'gold':'blue'):''}${c.costId?chip('Saved','ok'):''}${sold}</div>
     <div class="btn-row">${c.sub?'':`<button type="button" class="small ghost" data-act="ccAddMat" data-i="${i}">+ Material under this</button>`}${c.costId?'':`<button type="button" class="small danger" data-act="ccRemove" data-i="${i}">Remove</button>`}</div></div>`;
-  if(c.sub)return `<div class="prod-item sub-item">${head}<div class="grid">${input('itemName','Material name','list="matl" autocomplete="off" placeholder="Type or pick from list"')}<label>Material category<select data-ccmatcat="${i}">${catOpts(c.matCat)}</select></label>${sup}${money}<label style="grid-column:1/-1">Narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Detail, spec, invoice ref…"></label></div></div>`;
-  return `<div class="prod-item">${head}<div class="grid"><label>Category<select data-cccat="${i}"><option value="">Choose category…</option>${opts(ITEM_CATS,c.category)}</select></label>${input('itemName','Item','placeholder="Item"')}${sup}</div>
+  if(c.sub)return `<div class="prod-item sub-item">${head}<div class="grid">${input('itemName','Material name','list="matl" autocomplete="off" placeholder="Type or pick from list"')}<label>Cost Category<select data-ccmatcat="${i}">${costCatOpts(c.matCat)}</select></label>${sup}${money}<label style="grid-column:1/-1">Narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Detail, spec, invoice ref…"></label></div></div>`;
+  return `<div class="prod-item">${head}<div class="grid"><label>Sale Category<select data-cccat="${i}"><option value="">Choose sale category…</option>${opts(sm,c.category)}</select></label>${input('itemName','Item','placeholder="Item"')}${sup}</div>
     ${c.variation?`<div class="vchips">${chip(esc(c.variation),'gold')}</div>`:''}
     <div class="grid"><label style="grid-column:1/-1">Line narration<input data-cc="${i}" data-ccf="narration" value="${esc(c.narration||'')}" placeholder="Cost narration (spec, supplier quote, scope details…)"></label>${money}${input('note','Internal note','placeholder="Optional"')}</div></div>`;
 }
@@ -2016,19 +2040,19 @@ function renderDrawingModal(jobId){
 let catDraft=null,catBase='';
 function catalogEditor(){
   if(!catDraft||JSON.stringify(catDraft)===catBase){catBase=JSON.stringify(catalog());catDraft=JSON.parse(catBase)}
-  const sel=(v,attrs,blank)=>`<select ${attrs}>${blank}${opts(ITEM_CATS,v)}</select>`;
+  const sel=(v,attrs,blank)=>`<select ${attrs}>${blank}${opts(saleCatMap(),v)}</select>`;
   const at=(pi,ii,fl)=>`data-cat-p="${pi}"${ii===null?'':` data-cat-i="${ii}"`} data-cat-f="${fl}"`;
-  return `<form class="card" id="catform"><p class="note">Products pre-select a category on sales lines. Separate sizes / variations with commas.</p>
-  ${catDraft.map((p,pi)=>`<div class="cat-prod"><div class="grid"><label>Product<input ${at(pi,null,'name')} required value="${esc(p.name)}"></label><label>Category${sel(p.cat,at(pi,null,'cat'),'<option value="">Any</option>')}</label>
+  return `<form class="card" id="catform"><p class="note">Products pre-select a Sale Category on sales lines. Separate sizes / variations with commas.</p>
+  ${catDraft.map((p,pi)=>`<div class="cat-prod"><div class="grid"><label>Product<input ${at(pi,null,'name')} required value="${esc(p.name)}"></label><label>Sale Category${sel(p.cat,at(pi,null,'cat'),'<option value="">Any</option>')}</label>
     <div class="act" style="align-self:end"><button type="button" class="small danger" data-act="catDelP" data-p="${pi}">Delete product</button></div></div>
-    ${tbl(['Item','Category','Sizes / variations',''],p.items.map((x,ii)=>`<tr><td><input ${at(pi,ii,'name')} value="${esc(x.name)}" aria-label="Item"></td><td>${sel(x.cat||'',at(pi,ii,'cat'),'<option value="">Same as product</option>')}</td><td><input ${at(pi,ii,'sizes')} value="${esc((x.sizes||[]).join(', '))}" aria-label="Sizes" placeholder="optional"></td><td><button type="button" class="small ghost" data-act="catDelI" data-p="${pi}" data-i="${ii}">Remove</button></td></tr>`).join('')||empty(4,'No items yet.'),'data-nosort')}
+    ${tbl(['Item','Sale Category','Sizes / variations',''],p.items.map((x,ii)=>`<tr><td><input ${at(pi,ii,'name')} value="${esc(x.name)}" aria-label="Item"></td><td>${sel(x.cat||'',at(pi,ii,'cat'),'<option value="">Same as product</option>')}</td><td><input ${at(pi,ii,'sizes')} value="${esc((x.sizes||[]).join(', '))}" aria-label="Sizes" placeholder="optional"></td><td><button type="button" class="small ghost" data-act="catDelI" data-p="${pi}" data-i="${ii}">Remove</button></td></tr>`).join('')||empty(4,'No items yet.'),'data-nosort')}
     <div class="act"><button type="button" class="small ghost" data-act="catAddI" data-p="${pi}">+ Add item</button></div></div>`).join('')}
   <div class="act"><button type="button" class="small ghost" data-act="catAddP">+ Add product</button><button>Save products &amp; items</button><button type="button" class="ghost" data-act="catReset">Discard changes</button></div></form>`;
 }
 function vAdmin(){
   if(!isAdmin())return '<p class="lead">Admin only.</p>';
-  const ids=[...new Set([...Object.keys(S.members),...Object.keys(S.roles)])],log=list('log').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60);
-  const tabs=[['team','Team & Roles',ids.length],['roleopts','Role Options',3],['settings','Settings'],['log','Activity Log',log.length]];
+  const ids=[...new Set([...Object.keys(S.members),...Object.keys(S.roles)])],log=list('log').sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60),chs=saleChannels();
+  const tabs=[['team','Team & Roles',ids.length],['roleopts','Role Options',3],['channels','Sales Channels',chs.length],['settings','Settings'],['log','Activity Log',log.length]];
   if(canWrite)tabs.push(['backup','Backup & Restore']);
   if(!tabs.some(t=>t[0]===F.adminTab))F.adminTab='team';
   const roleKeys=['sales','impl','accounts'];
@@ -2039,10 +2063,18 @@ function vAdmin(){
       <form class="card" id="roleoptsform">${tbl(['Option / Permission',['Sales','n'],['Implementation','n'],['Accounts','n'],['Admin','n']],body,'data-nosort').replace(/th class="n"/g,'th style="text-align:center"')}
       <div class="act"><button>Save Role Options</button><button type="button" class="ghost" data-act="resetRoleOpts">Reset to Defaults</button></div></form>`;
   };
+  const channelsHtml=()=>{
+    const jobCount={};
+    for(const j of saleJobs()){const k=channelOf(j);jobCount[k]=(jobCount[k]||0)+1}
+    return `<div class="section-head"><h2>Sales Channels (${chs.length})</h2>${Array.isArray(S.settings.saleChannels)?'<button type="button" class="small ghost" data-act="resetChannels">Reset defaults</button>':''}</div>
+      <form class="card" id="chanaddform"><div class="grid"><label style="grid-column:span 2">New sales channel name<input name="label" required placeholder="e.g. Direct Walk-In, Government Tenders, Online Inquiry"></label></div><div class="act"><button>+ Add Sales Channel</button><span class="note">Used across Sales Booking, Dashboard, Jobs, Commercial Projects, Events, and Cash Flow filters.</span></div></form>`
+      +tbl(['Sales Channel','Key','Jobs',''],chs.map(c=>`<tr><td><b>${esc(c.label)}</b></td><td class="by">${esc(c.key)}</td><td>${jobCount[c.key]||0}</td><td><button type="button" class="small danger" data-act="delChannel" data-key="${esc(c.key)}">Delete</button></td></tr>`).join('')||empty(4,'No sales channels.'),'data-nosort');
+  };
   const panes={
     team:()=>'<h2>Team and roles</h2><p class="note">Open Users in the sidebar footer to create sign-ins and assign roles.</p>'
       +tbl(['Person','First opened','Role'],ids.map(id=>`<tr><td>${id===myId?esc(myName||'You')+' (you)':nm(id)}</td><td>${dtm(S.members[id]?.firstAt)}</td><td>${id===myId&&isOwner?'Admin (owner)':`<select data-role="${esc(id)}" aria-label="Role"><option value="">No access</option>${opts(ROLES,S.roles[id]?.role)}</select>`}</td></tr>`).join('')||empty(3,'Nobody has opened the app yet.')),
     roleopts:roleOptsHtml,
+    channels:channelsHtml,
     settings:()=>`<h2>Settings</h2>
       <form class="card" id="setform"><b>Job time limits (hours)</b><div class="grid" style="margin:8px 0 14px">${Object.entries(SLA_STEPS).map(([k,s])=>`<label>${s.name}, after ${s.from}<input name="${s.key}" inputmode="decimal" required value="${slaHours(k)}"></label>`).join('')}</div><div class="grid"><label>Standard fabrication days<input name="fabDays" inputmode="numeric" required value="${setting('fabDays')}"></label><label>Standard painting / coating days<input name="paintDays" inputmode="numeric" required value="${setting('paintDays')}"></label><label>Standard delivery days from start<input name="deliverDays" inputmode="numeric" required value="${setting('deliverDays')}"></label><label>Countdown starts at<select name="countStart">${opts({first:'First payment on the element',all:'All lines of the element paid'},setting('countStart'))}</select></label><label>Sales VAT % (GP uses Net Sales = Sales ÷ (1 + VAT%))<input name="vatRate" inputmode="decimal" required value="${vatRatePct()}"></label><label>Currency<input name="currency" value="${esc(CUR())}"></label></div><p class="note">Role permissions &amp; cost visibility are configured in the <b>Role Options</b> tab.</p><div class="act"><button>Save settings</button></div></form>`,
     log:()=>`<h2>Activity log</h2>`+tbl(['When','Who','Action','Detail'],log.map(l=>`<tr><td>${dtm(l.at)}</td><td>${byWho(l)}</td><td>${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')||empty(4,'Nothing logged yet.')),
@@ -2184,15 +2216,16 @@ async function saveSale(F1){
   const tot=r3(sum(rows,x=>x.amount));
   if(Math.abs(tot-sale)>0.0015)return toast(`Stages add up to ${f(tot)} but the sale is ${f(sale)}`);
   if(editing)for(const old of stagesOf(id)){const got=num(old.receivedAmt);if(got&&!rows.some(x=>x.id===old._id&&x.amount>=got-0.0005))return toast(`"${old.stage}" already received ${f(got)}: keep at least that amount`)}
-  const noCat=saleItems.findIndex(it=>!ITEM_CATS[it.category]);
-  if(noCat>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Choose a category for line #${noCat+1}`)}
+  const noCat=saleItems.findIndex(it=>!saleCatMap()[it.category]);
+  if(noCat>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Choose a sale category for line #${noCat+1}`)}
   const noSup=saleItems.findIndex(it=>it.newSupplier&&!String(it.supplier||'').trim());
   if(noSup>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Type the new supplier name for line #${noSup+1}`)}
   if(!collectDrawings(F1))return;
   const known=new Map(supplierNames().map(n=>[n.toLowerCase(),n]));
   for(const it of packedItems)if(it.supplier){const k=it.supplier.toLowerCase();
     if(known.has(k))it.supplier=known.get(k);else if(await put('suppliers/'+uid('sup-'),{name:it.supplier,trade:'',phone:'',terms:'',...stamp()}))known.set(k,it.supplier);else return}
-  const s=stamp(),base={cust:v('cust'),phone:v('phone'),loc:v('loc'),desc,sale,saleChannel:CHANNELS[v('saleChannel')]?v('saleChannel'):'standard',jobCategory:JOB_CATEGORIES.includes(v('jobCategory'))?v('jobCategory'):'General',items:packedItems};
+  const chMap=saleChannelMap(),chDef=saleChannels()[0]?.key||'standard';
+  const s=stamp(),base={cust:v('cust'),phone:v('phone'),loc:v('loc'),desc,sale,saleChannel:chMap[v('saleChannel')]?v('saleChannel'):chDef,jobCategory:JOB_CATEGORIES.includes(v('jobCategory'))?v('jobCategory'):'General',items:packedItems};
   if(!editing){
     const ref=db.doc('jobs/'+id);
     try{const lease=await ref.acquire({holder:myId||uid('h'),ttlMs:5000}),cur=await ref.get();
@@ -2252,16 +2285,16 @@ async function saveCosting(F1){
     if(total===null){if(old)return toast(`Type the cost for "${label}"`);continue}
     const qty=dec(c.qty)??1,sup=String(c.supplier||'').trim();
     if(qty<=0||total<0)return toast(`"${label}": quantity and cost must be positive numbers`);
-    if(!c.sub&&!ITEM_CATS[c.category])return toast(`Choose a category for "${label}"`);
+    if(!c.sub&&!saleCatMap()[c.category])return toast(`Choose a sale category for "${label}"`);
     if(c.sub&&!name)return toast('Type the material name');
     if(c.newSupplier&&!sup)return toast(`Type the new supplier name for "${label}"`);
-    const needSup=SUPPLIER_CATS.includes(c.category);
+    const needSup=saleCatNeedsSup(c.category);
     if(!c.sub&&needSup&&!sup)return toast(`Choose the supplier for "${label}"`);
     if(old){const floor=r3(costPaid(c.costId)+costVariance(old)+openReq(c.costId));if(total<floor-0.0005)return toast(`"${label}" cannot go below ${f(floor)}: already paid, requested, or booked as variance`)}
     const typed=dec(c.rate),rate=typed!==null&&Math.abs(r3(qty*typed)-total)<0.0005?typed:+(total/qty).toFixed(6);
     const desc=c.sub?name:[name||c.product,c.variation,String(c.customSpec||'').trim()].filter(Boolean).join(' · ');
     todo.push({c,old,line:{job:arg,saleLine:c.key,subLine:c.sub,itemCat:c.sub?'':c.category,spec:c.sub?null:{product:c.product,itemName:name,variation:c.variation||'',customSpec:String(c.customSpec||'').trim()},
-      type:!c.sub&&needSup?'third':'material',desc,cat:c.sub?c.matCat:old?.cat||COST_CAT[c.category],element:old?.element||(c.sub?(costCards.find(x=>!x.sub&&x.key===c.key)?.category==='inhouse'?'fab':'other'):c.category==='inhouse'?'fab':'other'),
+      type:!c.sub&&needSup?'third':'material',desc,cat:c.sub?c.matCat:old?.cat||COST_CAT[c.category]||costCats()[0]||'Other',element:old?.element||(c.sub?(costCards.find(x=>!x.sub&&x.key===c.key)?.category==='inhouse'?'fab':'other'):c.category==='inhouse'?'fab':'other'),
       supplier:c.sub||needSup?sup:'',materialId:old?.materialId||null,qty,unit:c.sub?String(c.unit||'').trim():'',rate,ex:total,vat:0,total,payBy:old?.payBy||null,narration:String(c.narration||'').trim(),remark:String(c.note||'').trim()}});
   }
   const changed=todo.filter(({old,line})=>!old||['desc','supplier','qty','unit','total','narration','remark','cat','itemCat'].some(k=>String(old[k]??'')!==String(line[k]??'')));
@@ -2627,7 +2660,7 @@ async function readMaterials(file){
   if(hi<0)return toast('No header found. Add a column called Name or Material.');
   const head=rows[hi].map(c=>String(c).trim().toLowerCase()),col=re=>head.findIndex(h=>re.test(h));
   const cn=col(/^(name|material|material name|description|item)$/),cu=col(/^(unit|uom)$/),cr=col(/rate|price/),cc=col(/category|group/),seen=new Map();
-  for(const r of rows.slice(hi+1)){const name=String(r[cn]||'').trim();if(!name)continue;const cat=cc>=0?String(r[cc]||'').trim():'',known=matCats().find(c=>c.toLowerCase()===cat.toLowerCase());
+  for(const r of rows.slice(hi+1)){const name=String(r[cn]||'').trim();if(!name)continue;const cat=cc>=0?String(r[cc]||'').trim():'',known=costCats().find(c=>c.toLowerCase()===cat.toLowerCase());
     seen.set(name.toLowerCase(),{name,unit:cu>=0?String(r[cu]||'').trim():'',rate:cr>=0&&dec(r[cr])>=0?dec(r[cr]):null,cat:known||cat||'Other'})}
   if(!seen.size)return toast('No material rows found');
   const have=new Set(list('materials').map(m=>m.name.toLowerCase()));
@@ -2825,13 +2858,27 @@ const ACT={
   newSup:()=>{$('#supedit').innerHTML=supForm();$('#supedit input').focus()},editMat:t=>{$('#matedit').innerHTML=matForm(S.materials[t.dataset.id]);$('#matedit').scrollIntoView({block:'center'})},
   delMat:async t=>{if(armed(t,'Tap again to delete')&&await del('materials/'+t.dataset.id)){t.closest('form').remove();done()}},
   matApply:t=>matApply(t),matCancel:()=>{matPlan=null;done()},editSup:t=>{$('#supedit').innerHTML=supForm(S.suppliers[t.dataset.id]);$('#supedit').scrollIntoView({block:'center'})},
-  delMatCat:async t=>{if(!can('master'))return;const name=t.dataset.cat,cur=matCats();
-    if(cur.length<=1)return toast('Keep at least one category');
+  delCostCat:async t=>{if(!can('master'))return;const name=t.dataset.cat,cur=costCats();
+    if(cur.length<=1)return toast('Keep at least one cost category');
     if(!armed(t,'Tap again to delete'))return;
     const next=cur.filter(c=>c!==name);
-    if(await put('meta/settings',{...S.settings,materialCategories:next})){if(mCat===name)mCat='';await logIt('Material category deleted',name);toast(`Category "${name}" deleted`);done()}},
-  resetMatCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
-    if(await put('meta/settings',{...S.settings,materialCategories:[...CATS]})){await logIt('Material categories reset',`${CATS.length} defaults`);toast('Default categories restored');done()}},
+    if(await put('meta/settings',{...S.settings,costCategories:next,materialCategories:null})){if(mCat===name)mCat='';await logIt('Cost category deleted',name);toast(`Cost category "${name}" deleted`);done()}},
+  resetCostCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,costCategories:[...CATS],materialCategories:null})){await logIt('Cost categories reset',`${CATS.length} defaults`);toast('Default cost categories restored');done()}},
+  delSaleCat:async t=>{if(!can('master'))return;const key=t.dataset.key,cur=saleCats();
+    if(cur.length<=1)return toast('Keep at least one sale category');
+    const found=cur.find(c=>c.key===key);if(!found||!armed(t,'Tap again to delete'))return;
+    const next=cur.filter(c=>c.key!==key);
+    if(await put('meta/settings',{...S.settings,saleCategories:next})){await logIt('Sale category deleted',found.label);toast(`Sale category "${found.label}" deleted`);done()}},
+  resetSaleCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,saleCategories:DEFAULT_SALE_CATS.map(x=>({...x}))})){await logIt('Sale categories reset',`${DEFAULT_SALE_CATS.length} defaults`);toast('Default sale categories restored');done()}},
+  delChannel:async t=>{if(!isAdmin())return;const key=t.dataset.key,cur=saleChannels();
+    if(cur.length<=1)return toast('Keep at least one sales channel');
+    const found=cur.find(c=>c.key===key);if(!found||!armed(t,'Tap again to delete'))return;
+    const next=cur.filter(c=>c.key!==key);
+    if(await put('meta/settings',{...S.settings,saleChannels:next})){if(F.chan===key)F.chan='all';if(F.commChan===key)F.commChan='all';if(F.evChan===key)F.evChan='all';await logIt('Sales channel deleted',found.label);toast(`Sales channel "${found.label}" deleted`);done()}},
+  resetChannels:async t=>{if(!isAdmin()||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,saleChannels:DEFAULT_SALE_CHANNELS.map(x=>({...x}))})){await logIt('Sales channels reset',`${DEFAULT_SALE_CHANNELS.length} defaults`);toast('Default sales channels restored');done()}},
   resetRoleOpts:async t=>{if(!isAdmin()||!armed(t,'Tap again to reset defaults'))return;
     const ro={sales:[...DEFAULT_ROLE_OPTS.sales],impl:[...DEFAULT_ROLE_OPTS.impl],accounts:[...DEFAULT_ROLE_OPTS.accounts]};
     if(await put('meta/settings',{...S.settings,roleOptions:ro,salesSeesCost:false})){await logIt('Role options reset','Restored defaults');toast('Role options reset to defaults');done()}},
@@ -2895,11 +2942,25 @@ const SUBMIT={
   matform:async F1=>{if(!can('master'))return;const v=fd(F1),name=v.name.trim(),id=F1.dataset.id||uid('M-');if(v.rate.trim()!==''&&!(dec(v.rate)>=0))return toast('Rate must be 0 or more');
     if(list('materials').some(m=>m.name.toLowerCase()===name.toLowerCase()&&m._id!==id))return toast('That material is already in the list');
     if(await put('materials/'+id,{name,unit:v.unit.trim(),rate:dec(v.rate),cat:v.cat,...stamp()})){toast('Material saved');F.matTab='list';F1.reset();delete F1.dataset.dirty;if(F1.dataset.id)F1.remove();document.activeElement.blur();done()}},
-  mcataddform:async F1=>{if(!can('master'))return;const name=(F1.elements.cat?.value||'').trim();
-    if(!name)return toast('Type the category name');
-    const cur=matCats();
-    if(cur.some(c=>c.toLowerCase()===name.toLowerCase()))return toast('That category already exists');
-    if(await put('meta/settings',{...S.settings,materialCategories:[...cur,name]})){await logIt('Material category added',name);toast(`Category "${name}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  costcataddform:async F1=>{if(!can('master'))return;const name=(F1.elements.cat?.value||'').trim();
+    if(!name)return toast('Type the cost category name');
+    const cur=costCats();
+    if(cur.some(c=>c.toLowerCase()===name.toLowerCase()))return toast('That cost category already exists');
+    if(await put('meta/settings',{...S.settings,costCategories:[...cur,name],materialCategories:null})){await logIt('Cost category added',name);toast(`Cost category "${name}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  salecataddform:async F1=>{if(!can('master'))return;const label=(F1.elements.label?.value||'').trim(),needSupplier=!!F1.elements.needSupplier?.checked;
+    if(!label)return toast('Type the sale category name');
+    const cur=saleCats();
+    if(cur.some(c=>c.label.toLowerCase()===label.toLowerCase()))return toast('That sale category already exists');
+    let base=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'sale_cat',key=base,n=2;
+    while(cur.some(c=>c.key===key))key=`${base}_${n++}`;
+    if(await put('meta/settings',{...S.settings,saleCategories:[...cur,{key,label,needSupplier}]})){await logIt('Sale category added',`${label}${needSupplier?' (supplier required)':''}`);toast(`Sale category "${label}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  chanaddform:async F1=>{if(!isAdmin())return;const label=(F1.elements.label?.value||'').trim();
+    if(!label)return toast('Type the sales channel name');
+    const cur=saleChannels();
+    if(cur.some(c=>c.label.toLowerCase()===label.toLowerCase()))return toast('That sales channel already exists');
+    let base=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'channel',key=base,n=2;
+    while(cur.some(c=>c.key===key))key=`${base}_${n++}`;
+    if(await put('meta/settings',{...S.settings,saleChannels:[...cur,{key,label}]})){await logIt('Sales channel added',label);toast(`Sales channel "${label}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
   supform:async F1=>{if(!can('master'))return;const v=fd(F1),name=v.name.trim(),id=F1.dataset.id||uid('sup-');
     if(!F1.dataset.id&&list('suppliers').some(s=>s.name.toLowerCase()===name.toLowerCase()))return toast('That supplier already exists');
     if(await put('suppliers/'+id,{name,trade:v.trade,phone:v.phone,terms:v.terms,...stamp()})){toast('Supplier saved');F1.remove();document.activeElement.blur();done()}},
@@ -2909,7 +2970,7 @@ const SUBMIT={
     if(list('cashbooks').some(c=>c.name.toLowerCase()===name.toLowerCase()&&c._id!==id))return toast('That payment ledger name already exists');
     if(await put('cashbooks/'+id,{name,type:CB_TYPES.includes(v.type)?v.type:'Cash',holder:(v.holder||'').trim(),opening:r3(op),notes:(v.notes||'').trim(),...stamp()})){await logIt(F1.dataset.id?'Payment ledger updated':'Payment ledger added',name);toast('Payment ledger saved');F1.remove();document.activeElement.blur();done()}},
   catform:async F1=>{if(!can('master')||!catDraft)return;
-    const prods=catDraft.map(p=>({name:String(p.name||'').trim(),cat:ITEM_CATS[p.cat]?p.cat:'',items:p.items.map(x=>({name:String(x.name||'').trim(),...(ITEM_CATS[x.cat]?{cat:x.cat}:{}),...(x.sizes?.length?{sizes:x.sizes}:{})})).filter(x=>x.name)}));
+    const sm=saleCatMap(),prods=catDraft.map(p=>({name:String(p.name||'').trim(),cat:sm[p.cat]?p.cat:'',items:p.items.map(x=>({name:String(x.name||'').trim(),...(sm[x.cat]?{cat:x.cat}:{}),...(x.sizes?.length?{sizes:x.sizes}:{})})).filter(x=>x.name)}));
     if(!prods.length)return toast('Keep at least one product');
     if(prods.some(p=>!p.name))return toast('Every product needs a name');
     const dup=prods.map(p=>p.name.toLowerCase()).find((n,i,a)=>a.indexOf(n)!==i);if(dup)return toast(`Two products are called “${dup}”`);
@@ -2965,7 +3026,7 @@ document.addEventListener('input',e=>{
   if(t.id==='ppaidby'||(F1?.id==='rcf'&&t.name==='receivedByName')||(F1?.id==='dpf'&&t.name==='paidByName')){t.dataset.custom=t.value.trim()?'1':'';delete t.dataset.auto}
   if(t.id==='mq'){mQ=t.value;filterMatRows();return}
   if(F1?.id==='lf'){
-    if(t.name==='desc'&&F1.dataset.type==='material'){const inp=F1.querySelector('[name=desc]'),m=list('materials').find(x=>x.name.toLowerCase()===inp.value.trim().toLowerCase());F1.querySelector('[data-newmat]').hidden=!!m||!inp.value.trim();if(m){F1.elements.unit.value=m.unit||'';if(m.rate!==null&&m.rate!==undefined)F1.elements.rate.value=m.rate;if(matCats().includes(m.cat)){F1.elements.cat.value=m.cat;F1.elements.element.value=elementOf({cat:m.cat})}}}
+    if(t.name==='desc'&&F1.dataset.type==='material'){const inp=F1.querySelector('[name=desc]'),m=list('materials').find(x=>x.name.toLowerCase()===inp.value.trim().toLowerCase());F1.querySelector('[data-newmat]').hidden=!!m||!inp.value.trim();if(m){F1.elements.unit.value=m.unit||'';if(m.rate!==null&&m.rate!==undefined)F1.elements.rate.value=m.rate;if(costCats().includes(m.cat)){F1.elements.cat.value=m.cat;F1.elements.element.value=elementOf({cat:m.cat})}}}
     if(t.name==='cat')F1.elements.element.value=elementOf({cat:t.value});
     if(t.name==='supplier'){const isNew=t.value==='__new';F1.querySelector('[data-newsup]').hidden=!isNew;F1.elements.sup_name.required=isNew;if(isNew)F1.elements.sup_name.focus()}
   }
@@ -2978,7 +3039,7 @@ document.addEventListener('input',e=>{
   if(F1?.id==='saleform'){
     if(t.name==='job'){updateDupCheck(F1);return}
     if(t.dataset.itemField==='itemName'){const idx=Number(t.dataset.idx),it=saleItems[idx];if(it){const before=catItem(it);it.itemName=t.value;const ci=catItem(it);
-      if(ci!==before){if(ci&&ITEM_CATS[ci.cat])it.category=ci.cat;if(!SUPPLIER_CATS.includes(it.category)){it.supplier='';it.newSupplier=false}if(!(ci?.sizes||[]).includes(it.variation))it.variation='';
+      if(ci!==before){if(ci&&saleCatMap()[ci.cat])it.category=ci.cat;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}if(!(ci?.sizes||[]).includes(it.variation))it.variation='';
         const pos=t.selectionStart;refreshItemsDom(F1);const ni=F1.querySelector(`[data-item-field="itemName"][data-idx="${idx}"]`);if(ni){ni.focus();try{ni.setSelectionRange(pos,pos)}catch(e){}}}
       syncSaleFromItems(false)}return}
     if(t.dataset.itemField){const idx=Number(t.dataset.idx),fld=t.dataset.itemField,it=saleItems[idx];if(it){it[fld]=t.value;if(fld==='qty'||fld==='rate'){const q=dec(it.qty)??0,r=dec(it.rate);if(r!==null){it.amount=String(r3(q*r));const aInp=F1.querySelector(`[data-item-field="amount"][data-idx="${idx}"]`);if(aInp)aInp.value=it.amount}}syncSaleFromItems(false)}return}
@@ -2996,7 +3057,7 @@ document.addEventListener('change',async e=>{
   if(t.id==='viewas'){viewAs=t.value;t.blur();done()}
   else if(t.id==='pcashbook'||((t.closest('#rcf')||t.closest('#dpf'))&&t.name==='cashbookId')){const cb=S.cashbooks[t.value],inp=t.id==='pcashbook'?$('#ppaidby'):t.closest('form')?.querySelector(t.closest('#rcf')?'[name=receivedByName]':'[name=paidByName]');if(inp&&cb?.holder&&(!inp.dataset.custom||inp.dataset.auto==='1'||!inp.value.trim())){inp.value=cb.holder;inp.dataset.auto='1';delete inp.dataset.custom}if(t.id==='pcashbook'){draft.pcashbook=t.value;if(inp)draft.ppaidby=inp.value}}
   else if(d.itemProd!==undefined){const idx=Number(d.itemProd),F1=t.closest('form');if(F1)F1.dataset.dirty='1';const it=saleItems[idx];if(it){const nx=makeDefaultItem(t.value);saleItems[idx]={...nx,qty:it.qty,rate:it.rate,amount:it.amount,narration:it.narration,note:it.note,customSpec:it.customSpec};refreshItemsDom(F1)}}
-  else if(d.itemCat!==undefined){const idx=Number(d.itemCat),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.category=t.value;if(!SUPPLIER_CATS.includes(it.category)){it.supplier='';it.newSupplier=false}refreshItemsDom(F1)}}
+  else if(d.itemCat!==undefined){const idx=Number(d.itemCat),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.category=t.value;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}refreshItemsDom(F1)}}
   else if(d.itemSup!==undefined){const idx=Number(d.itemSup),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.newSupplier=t.value==='__new';it.supplier=it.newSupplier?'':t.value;refreshItemsDom(F1);if(it.newSupplier)F1.querySelector(`[data-item-field="supplier"][data-idx="${idx}"]`)?.focus()}}
   else if(d.filter){if(d.filter==='period'){const k=t.value;F.period=k;F.from=k==='month'?today().slice(0,8)+'01':k==='30'?addDays(today(),-30):'';F.to=k==='all'?'':k==='custom'?F.to:today()}else{F[d.filter]=t.value;if(d.filter==='from'||d.filter==='to')F.period='custom'}if(['period','from','to'].includes(d.filter))recPage=0;done()}
   else if(d.tcogs){if(!can('tally'))return;const id=d.tcogs,old=dec(S.jobs[id].tallyCogs),raw=t.value.trim(),v=dec(raw);if(raw!==''&&(v===null||v<0)){toast('Type Actual Tally Exp as a positive amount');t.value=old??'';return}
@@ -3008,7 +3069,7 @@ document.addEventListener('change',async e=>{
   else if(d.req){const c=S.costs[d.req],inp=$(`[data-reqamt="${d.req}"]`);if(t.checked){reqSel[d.req]=String(requestable(c));inp.value=reqSel[d.req]}else{delete reqSel[d.req];inp.value=''}$('#reqtotal').textContent=reqTotalText()}
   else if(t.name==='addCost'&&t.closest('#exform')){t.closest('form').querySelector('[data-costonly]').hidden=!t.checked}
   else if(t.name==='supplier'&&t.closest('#exform,#xcform')){const F1=t.closest('form'),isNew=t.value==='__new';F1.querySelector('[data-newsup]').hidden=!isNew;F1.elements.sup_name.required=isNew;if(isNew)F1.elements.sup_name.focus()}
-  else if(d.cccat!==undefined){const c=costCards[Number(d.cccat)];if(c){c.category=t.value;if(!SUPPLIER_CATS.includes(c.category)){c.supplier='';c.newSupplier=false}refreshCostCards()}}
+  else if(d.cccat!==undefined){const c=costCards[Number(d.cccat)];if(c){c.category=t.value;if(!saleCatNeedsSup(c.category)){c.supplier='';c.newSupplier=false}refreshCostCards()}}
   else if(d.ccsup!==undefined){const i=Number(d.ccsup),c=costCards[i];if(c){c.newSupplier=t.value==='__new';c.supplier=c.newSupplier?'':t.value;refreshCostCards();if(c.newSupplier)$(`[data-cc="${i}"][data-ccf="supplier"]`)?.focus()}}
   else if(d.ccmatcat!==undefined){const c=costCards[Number(d.ccmatcat)];if(c)c.matCat=t.value}
   else if(d.linecb!==undefined){lineCb[d.linecb]=t.value}

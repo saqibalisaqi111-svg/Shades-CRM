@@ -115,8 +115,30 @@ def validate_drawings(drawings):
     return None
 
 
-def validate_job(new):
-    if new.get('saleChannel') not in (None, '') and new.get('saleChannel') not in SALE_CHANNELS:
+def valid_sale_channels(store):
+    settings = (store.get('meta/settings') or {}) if store else {}
+    sc = settings.get('saleChannels')
+    if isinstance(sc, list) and sc:
+        keys = {c['key'] for c in sc if isinstance(c, dict) and isinstance(c.get('key'), str) and c['key'].strip()}
+        if keys:
+            return keys
+    return set(SALE_CHANNELS)
+
+
+def valid_sale_cats(store):
+    settings = (store.get('meta/settings') or {}) if store else {}
+    sc = settings.get('saleCategories')
+    if isinstance(sc, list) and sc:
+        keys = {c['key'] for c in sc if isinstance(c, dict) and isinstance(c.get('key'), str) and c['key'].strip()}
+        if keys:
+            return keys
+    return set(ITEM_CATS)
+
+
+def validate_job(new, store=None):
+    allowed_ch = valid_sale_channels(store)
+    allowed_cats = valid_sale_cats(store)
+    if new.get('saleChannel') not in (None, '') and new.get('saleChannel') not in allowed_ch:
         return 'Invalid sale channel'
     if new.get('jobCategory') not in (None, '') and new.get('jobCategory') not in JOB_CATEGORIES:
         return 'Invalid job category'
@@ -130,7 +152,7 @@ def validate_job(new):
             if not isinstance(item, dict) or not isinstance(item.get('product'), str) \
                     or not item['product'].strip() or len(item['product']) > 100:
                 return 'Invalid product in sales lines'
-            if item.get('category') not in (None, '') and item.get('category') not in ITEM_CATS:
+            if item.get('category') not in (None, '') and item.get('category') not in allowed_cats:
                 return 'Invalid sales line category'
             for k in ('itemName', 'supplier', 'variation', 'customSpec', 'narration', 'note'):
                 if item.get(k) is not None and not isinstance(item.get(k), str):
@@ -179,14 +201,30 @@ def check(store, user_id, role, coll, doc_id, old, new):
     if coll == 'meta':
         if has_opt(store, role, 'master') and doc_id == 'settings' and not deleting:
             diff = changed(old, new)
-            if diff <= {'productCatalog', 'materialCategories'}:
+            if diff <= {'productCatalog', 'costCategories', 'saleCategories', 'materialCategories'}:
                 ok_pc = 'productCatalog' not in diff or isinstance(new.get('productCatalog'), list)
-                ok_mc = 'materialCategories' not in diff or (
-                    isinstance(new.get('materialCategories'), list)
-                    and len(new['materialCategories']) > 0
-                    and all(isinstance(x, str) and x.strip() for x in new['materialCategories'])
+                ok_cc = all(
+                    k not in diff or (
+                        new.get(k) is None or (
+                            isinstance(new.get(k), list)
+                            and len(new[k]) > 0
+                            and all(isinstance(x, str) and x.strip() for x in new[k])
+                        )
+                    )
+                    for k in ('costCategories', 'materialCategories')
                 )
-                if ok_pc and ok_mc:
+                ok_sc = 'saleCategories' not in diff or (
+                    isinstance(new.get('saleCategories'), list)
+                    and len(new['saleCategories']) > 0
+                    and all(
+                        isinstance(x, dict)
+                        and isinstance(x.get('key'), str) and x['key'].strip()
+                        and isinstance(x.get('label'), str) and x['label'].strip()
+                        and isinstance(x.get('needSupplier', False), bool)
+                        for x in new['saleCategories']
+                    )
+                )
+                if ok_pc and ok_cc and ok_sc:
                     return None
         return 'Admin only'
 
@@ -274,7 +312,7 @@ def check_job(store, role, job_id, old, new):
         if not new.get('bookedAt') or set(new) - SALES_BOOKING or new.get('tally') is not None \
                 or new.get('job') not in (None, job_id):
             return 'A new sale starts as a provisional booking'
-        return validate_job(new)
+        return validate_job(new, store)
 
     allowed = set()
     if has_opt(store, role, 'status') and not old.get('closed'):
@@ -300,7 +338,7 @@ def check_job(store, role, job_id, old, new):
     if diff & (SALES_JOB - STATUS_UPDATE_FIELDS - {'drawings'}) and ('tally' in diff and new.get('tally') is not None) and not has_opt(store, role, 'tally') and not has_opt(store, role, 'receipt'):
         return 'Not allowed to change tally balance'
     if diff & (SALES_JOB - {'drawings'}):
-        err = validate_job(new)
+        err = validate_job(new, store)
         if err:
             return err
     if 'drawings' in diff:

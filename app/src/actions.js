@@ -131,15 +131,16 @@ async function saveSale(F1){
   const tot=r3(sum(rows,x=>x.amount));
   if(Math.abs(tot-sale)>0.0015)return toast(`Stages add up to ${f(tot)} but the sale is ${f(sale)}`);
   if(editing)for(const old of stagesOf(id)){const got=num(old.receivedAmt);if(got&&!rows.some(x=>x.id===old._id&&x.amount>=got-0.0005))return toast(`"${old.stage}" already received ${f(got)}: keep at least that amount`)}
-  const noCat=saleItems.findIndex(it=>!ITEM_CATS[it.category]);
-  if(noCat>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Choose a category for line #${noCat+1}`)}
+  const noCat=saleItems.findIndex(it=>!saleCatMap()[it.category]);
+  if(noCat>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Choose a sale category for line #${noCat+1}`)}
   const noSup=saleItems.findIndex(it=>it.newSupplier&&!String(it.supplier||'').trim());
   if(noSup>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Type the new supplier name for line #${noSup+1}`)}
   if(!collectDrawings(F1))return;
   const known=new Map(supplierNames().map(n=>[n.toLowerCase(),n]));
   for(const it of packedItems)if(it.supplier){const k=it.supplier.toLowerCase();
     if(known.has(k))it.supplier=known.get(k);else if(await put('suppliers/'+uid('sup-'),{name:it.supplier,trade:'',phone:'',terms:'',...stamp()}))known.set(k,it.supplier);else return}
-  const s=stamp(),base={cust:v('cust'),phone:v('phone'),loc:v('loc'),desc,sale,saleChannel:CHANNELS[v('saleChannel')]?v('saleChannel'):'standard',jobCategory:JOB_CATEGORIES.includes(v('jobCategory'))?v('jobCategory'):'General',items:packedItems};
+  const chMap=saleChannelMap(),chDef=saleChannels()[0]?.key||'standard';
+  const s=stamp(),base={cust:v('cust'),phone:v('phone'),loc:v('loc'),desc,sale,saleChannel:chMap[v('saleChannel')]?v('saleChannel'):chDef,jobCategory:JOB_CATEGORIES.includes(v('jobCategory'))?v('jobCategory'):'General',items:packedItems};
   if(!editing){
     const ref=db.doc('jobs/'+id);
     try{const lease=await ref.acquire({holder:myId||uid('h'),ttlMs:5000}),cur=await ref.get();
@@ -199,16 +200,16 @@ async function saveCosting(F1){
     if(total===null){if(old)return toast(`Type the cost for "${label}"`);continue}
     const qty=dec(c.qty)??1,sup=String(c.supplier||'').trim();
     if(qty<=0||total<0)return toast(`"${label}": quantity and cost must be positive numbers`);
-    if(!c.sub&&!ITEM_CATS[c.category])return toast(`Choose a category for "${label}"`);
+    if(!c.sub&&!saleCatMap()[c.category])return toast(`Choose a sale category for "${label}"`);
     if(c.sub&&!name)return toast('Type the material name');
     if(c.newSupplier&&!sup)return toast(`Type the new supplier name for "${label}"`);
-    const needSup=SUPPLIER_CATS.includes(c.category);
+    const needSup=saleCatNeedsSup(c.category);
     if(!c.sub&&needSup&&!sup)return toast(`Choose the supplier for "${label}"`);
     if(old){const floor=r3(costPaid(c.costId)+costVariance(old)+openReq(c.costId));if(total<floor-0.0005)return toast(`"${label}" cannot go below ${f(floor)}: already paid, requested, or booked as variance`)}
     const typed=dec(c.rate),rate=typed!==null&&Math.abs(r3(qty*typed)-total)<0.0005?typed:+(total/qty).toFixed(6);
     const desc=c.sub?name:[name||c.product,c.variation,String(c.customSpec||'').trim()].filter(Boolean).join(' · ');
     todo.push({c,old,line:{job:arg,saleLine:c.key,subLine:c.sub,itemCat:c.sub?'':c.category,spec:c.sub?null:{product:c.product,itemName:name,variation:c.variation||'',customSpec:String(c.customSpec||'').trim()},
-      type:!c.sub&&needSup?'third':'material',desc,cat:c.sub?c.matCat:old?.cat||COST_CAT[c.category],element:old?.element||(c.sub?(costCards.find(x=>!x.sub&&x.key===c.key)?.category==='inhouse'?'fab':'other'):c.category==='inhouse'?'fab':'other'),
+      type:!c.sub&&needSup?'third':'material',desc,cat:c.sub?c.matCat:old?.cat||COST_CAT[c.category]||costCats()[0]||'Other',element:old?.element||(c.sub?(costCards.find(x=>!x.sub&&x.key===c.key)?.category==='inhouse'?'fab':'other'):c.category==='inhouse'?'fab':'other'),
       supplier:c.sub||needSup?sup:'',materialId:old?.materialId||null,qty,unit:c.sub?String(c.unit||'').trim():'',rate,ex:total,vat:0,total,payBy:old?.payBy||null,narration:String(c.narration||'').trim(),remark:String(c.note||'').trim()}});
   }
   const changed=todo.filter(({old,line})=>!old||['desc','supplier','qty','unit','total','narration','remark','cat','itemCat'].some(k=>String(old[k]??'')!==String(line[k]??'')));
@@ -574,7 +575,7 @@ async function readMaterials(file){
   if(hi<0)return toast('No header found. Add a column called Name or Material.');
   const head=rows[hi].map(c=>String(c).trim().toLowerCase()),col=re=>head.findIndex(h=>re.test(h));
   const cn=col(/^(name|material|material name|description|item)$/),cu=col(/^(unit|uom)$/),cr=col(/rate|price/),cc=col(/category|group/),seen=new Map();
-  for(const r of rows.slice(hi+1)){const name=String(r[cn]||'').trim();if(!name)continue;const cat=cc>=0?String(r[cc]||'').trim():'',known=matCats().find(c=>c.toLowerCase()===cat.toLowerCase());
+  for(const r of rows.slice(hi+1)){const name=String(r[cn]||'').trim();if(!name)continue;const cat=cc>=0?String(r[cc]||'').trim():'',known=costCats().find(c=>c.toLowerCase()===cat.toLowerCase());
     seen.set(name.toLowerCase(),{name,unit:cu>=0?String(r[cu]||'').trim():'',rate:cr>=0&&dec(r[cr])>=0?dec(r[cr]):null,cat:known||cat||'Other'})}
   if(!seen.size)return toast('No material rows found');
   const have=new Set(list('materials').map(m=>m.name.toLowerCase()));
@@ -772,13 +773,27 @@ const ACT={
   newSup:()=>{$('#supedit').innerHTML=supForm();$('#supedit input').focus()},editMat:t=>{$('#matedit').innerHTML=matForm(S.materials[t.dataset.id]);$('#matedit').scrollIntoView({block:'center'})},
   delMat:async t=>{if(armed(t,'Tap again to delete')&&await del('materials/'+t.dataset.id)){t.closest('form').remove();done()}},
   matApply:t=>matApply(t),matCancel:()=>{matPlan=null;done()},editSup:t=>{$('#supedit').innerHTML=supForm(S.suppliers[t.dataset.id]);$('#supedit').scrollIntoView({block:'center'})},
-  delMatCat:async t=>{if(!can('master'))return;const name=t.dataset.cat,cur=matCats();
-    if(cur.length<=1)return toast('Keep at least one category');
+  delCostCat:async t=>{if(!can('master'))return;const name=t.dataset.cat,cur=costCats();
+    if(cur.length<=1)return toast('Keep at least one cost category');
     if(!armed(t,'Tap again to delete'))return;
     const next=cur.filter(c=>c!==name);
-    if(await put('meta/settings',{...S.settings,materialCategories:next})){if(mCat===name)mCat='';await logIt('Material category deleted',name);toast(`Category "${name}" deleted`);done()}},
-  resetMatCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
-    if(await put('meta/settings',{...S.settings,materialCategories:[...CATS]})){await logIt('Material categories reset',`${CATS.length} defaults`);toast('Default categories restored');done()}},
+    if(await put('meta/settings',{...S.settings,costCategories:next,materialCategories:null})){if(mCat===name)mCat='';await logIt('Cost category deleted',name);toast(`Cost category "${name}" deleted`);done()}},
+  resetCostCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,costCategories:[...CATS],materialCategories:null})){await logIt('Cost categories reset',`${CATS.length} defaults`);toast('Default cost categories restored');done()}},
+  delSaleCat:async t=>{if(!can('master'))return;const key=t.dataset.key,cur=saleCats();
+    if(cur.length<=1)return toast('Keep at least one sale category');
+    const found=cur.find(c=>c.key===key);if(!found||!armed(t,'Tap again to delete'))return;
+    const next=cur.filter(c=>c.key!==key);
+    if(await put('meta/settings',{...S.settings,saleCategories:next})){await logIt('Sale category deleted',found.label);toast(`Sale category "${found.label}" deleted`);done()}},
+  resetSaleCats:async t=>{if(!can('master')||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,saleCategories:DEFAULT_SALE_CATS.map(x=>({...x}))})){await logIt('Sale categories reset',`${DEFAULT_SALE_CATS.length} defaults`);toast('Default sale categories restored');done()}},
+  delChannel:async t=>{if(!isAdmin())return;const key=t.dataset.key,cur=saleChannels();
+    if(cur.length<=1)return toast('Keep at least one sales channel');
+    const found=cur.find(c=>c.key===key);if(!found||!armed(t,'Tap again to delete'))return;
+    const next=cur.filter(c=>c.key!==key);
+    if(await put('meta/settings',{...S.settings,saleChannels:next})){if(F.chan===key)F.chan='all';if(F.commChan===key)F.commChan='all';if(F.evChan===key)F.evChan='all';await logIt('Sales channel deleted',found.label);toast(`Sales channel "${found.label}" deleted`);done()}},
+  resetChannels:async t=>{if(!isAdmin()||!armed(t,'Tap again to restore defaults'))return;
+    if(await put('meta/settings',{...S.settings,saleChannels:DEFAULT_SALE_CHANNELS.map(x=>({...x}))})){await logIt('Sales channels reset',`${DEFAULT_SALE_CHANNELS.length} defaults`);toast('Default sales channels restored');done()}},
   resetRoleOpts:async t=>{if(!isAdmin()||!armed(t,'Tap again to reset defaults'))return;
     const ro={sales:[...DEFAULT_ROLE_OPTS.sales],impl:[...DEFAULT_ROLE_OPTS.impl],accounts:[...DEFAULT_ROLE_OPTS.accounts]};
     if(await put('meta/settings',{...S.settings,roleOptions:ro,salesSeesCost:false})){await logIt('Role options reset','Restored defaults');toast('Role options reset to defaults');done()}},
@@ -842,11 +857,25 @@ const SUBMIT={
   matform:async F1=>{if(!can('master'))return;const v=fd(F1),name=v.name.trim(),id=F1.dataset.id||uid('M-');if(v.rate.trim()!==''&&!(dec(v.rate)>=0))return toast('Rate must be 0 or more');
     if(list('materials').some(m=>m.name.toLowerCase()===name.toLowerCase()&&m._id!==id))return toast('That material is already in the list');
     if(await put('materials/'+id,{name,unit:v.unit.trim(),rate:dec(v.rate),cat:v.cat,...stamp()})){toast('Material saved');F.matTab='list';F1.reset();delete F1.dataset.dirty;if(F1.dataset.id)F1.remove();document.activeElement.blur();done()}},
-  mcataddform:async F1=>{if(!can('master'))return;const name=(F1.elements.cat?.value||'').trim();
-    if(!name)return toast('Type the category name');
-    const cur=matCats();
-    if(cur.some(c=>c.toLowerCase()===name.toLowerCase()))return toast('That category already exists');
-    if(await put('meta/settings',{...S.settings,materialCategories:[...cur,name]})){await logIt('Material category added',name);toast(`Category "${name}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  costcataddform:async F1=>{if(!can('master'))return;const name=(F1.elements.cat?.value||'').trim();
+    if(!name)return toast('Type the cost category name');
+    const cur=costCats();
+    if(cur.some(c=>c.toLowerCase()===name.toLowerCase()))return toast('That cost category already exists');
+    if(await put('meta/settings',{...S.settings,costCategories:[...cur,name],materialCategories:null})){await logIt('Cost category added',name);toast(`Cost category "${name}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  salecataddform:async F1=>{if(!can('master'))return;const label=(F1.elements.label?.value||'').trim(),needSupplier=!!F1.elements.needSupplier?.checked;
+    if(!label)return toast('Type the sale category name');
+    const cur=saleCats();
+    if(cur.some(c=>c.label.toLowerCase()===label.toLowerCase()))return toast('That sale category already exists');
+    let base=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'sale_cat',key=base,n=2;
+    while(cur.some(c=>c.key===key))key=`${base}_${n++}`;
+    if(await put('meta/settings',{...S.settings,saleCategories:[...cur,{key,label,needSupplier}]})){await logIt('Sale category added',`${label}${needSupplier?' (supplier required)':''}`);toast(`Sale category "${label}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
+  chanaddform:async F1=>{if(!isAdmin())return;const label=(F1.elements.label?.value||'').trim();
+    if(!label)return toast('Type the sales channel name');
+    const cur=saleChannels();
+    if(cur.some(c=>c.label.toLowerCase()===label.toLowerCase()))return toast('That sales channel already exists');
+    let base=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'channel',key=base,n=2;
+    while(cur.some(c=>c.key===key))key=`${base}_${n++}`;
+    if(await put('meta/settings',{...S.settings,saleChannels:[...cur,{key,label}]})){await logIt('Sales channel added',label);toast(`Sales channel "${label}" added`);F1.reset();delete F1.dataset.dirty;document.activeElement?.blur();done()}},
   supform:async F1=>{if(!can('master'))return;const v=fd(F1),name=v.name.trim(),id=F1.dataset.id||uid('sup-');
     if(!F1.dataset.id&&list('suppliers').some(s=>s.name.toLowerCase()===name.toLowerCase()))return toast('That supplier already exists');
     if(await put('suppliers/'+id,{name,trade:v.trade,phone:v.phone,terms:v.terms,...stamp()})){toast('Supplier saved');F1.remove();document.activeElement.blur();done()}},
@@ -856,7 +885,7 @@ const SUBMIT={
     if(list('cashbooks').some(c=>c.name.toLowerCase()===name.toLowerCase()&&c._id!==id))return toast('That payment ledger name already exists');
     if(await put('cashbooks/'+id,{name,type:CB_TYPES.includes(v.type)?v.type:'Cash',holder:(v.holder||'').trim(),opening:r3(op),notes:(v.notes||'').trim(),...stamp()})){await logIt(F1.dataset.id?'Payment ledger updated':'Payment ledger added',name);toast('Payment ledger saved');F1.remove();document.activeElement.blur();done()}},
   catform:async F1=>{if(!can('master')||!catDraft)return;
-    const prods=catDraft.map(p=>({name:String(p.name||'').trim(),cat:ITEM_CATS[p.cat]?p.cat:'',items:p.items.map(x=>({name:String(x.name||'').trim(),...(ITEM_CATS[x.cat]?{cat:x.cat}:{}),...(x.sizes?.length?{sizes:x.sizes}:{})})).filter(x=>x.name)}));
+    const sm=saleCatMap(),prods=catDraft.map(p=>({name:String(p.name||'').trim(),cat:sm[p.cat]?p.cat:'',items:p.items.map(x=>({name:String(x.name||'').trim(),...(sm[x.cat]?{cat:x.cat}:{}),...(x.sizes?.length?{sizes:x.sizes}:{})})).filter(x=>x.name)}));
     if(!prods.length)return toast('Keep at least one product');
     if(prods.some(p=>!p.name))return toast('Every product needs a name');
     const dup=prods.map(p=>p.name.toLowerCase()).find((n,i,a)=>a.indexOf(n)!==i);if(dup)return toast(`Two products are called “${dup}”`);
@@ -912,7 +941,7 @@ document.addEventListener('input',e=>{
   if(t.id==='ppaidby'||(F1?.id==='rcf'&&t.name==='receivedByName')||(F1?.id==='dpf'&&t.name==='paidByName')){t.dataset.custom=t.value.trim()?'1':'';delete t.dataset.auto}
   if(t.id==='mq'){mQ=t.value;filterMatRows();return}
   if(F1?.id==='lf'){
-    if(t.name==='desc'&&F1.dataset.type==='material'){const inp=F1.querySelector('[name=desc]'),m=list('materials').find(x=>x.name.toLowerCase()===inp.value.trim().toLowerCase());F1.querySelector('[data-newmat]').hidden=!!m||!inp.value.trim();if(m){F1.elements.unit.value=m.unit||'';if(m.rate!==null&&m.rate!==undefined)F1.elements.rate.value=m.rate;if(matCats().includes(m.cat)){F1.elements.cat.value=m.cat;F1.elements.element.value=elementOf({cat:m.cat})}}}
+    if(t.name==='desc'&&F1.dataset.type==='material'){const inp=F1.querySelector('[name=desc]'),m=list('materials').find(x=>x.name.toLowerCase()===inp.value.trim().toLowerCase());F1.querySelector('[data-newmat]').hidden=!!m||!inp.value.trim();if(m){F1.elements.unit.value=m.unit||'';if(m.rate!==null&&m.rate!==undefined)F1.elements.rate.value=m.rate;if(costCats().includes(m.cat)){F1.elements.cat.value=m.cat;F1.elements.element.value=elementOf({cat:m.cat})}}}
     if(t.name==='cat')F1.elements.element.value=elementOf({cat:t.value});
     if(t.name==='supplier'){const isNew=t.value==='__new';F1.querySelector('[data-newsup]').hidden=!isNew;F1.elements.sup_name.required=isNew;if(isNew)F1.elements.sup_name.focus()}
   }
@@ -925,7 +954,7 @@ document.addEventListener('input',e=>{
   if(F1?.id==='saleform'){
     if(t.name==='job'){updateDupCheck(F1);return}
     if(t.dataset.itemField==='itemName'){const idx=Number(t.dataset.idx),it=saleItems[idx];if(it){const before=catItem(it);it.itemName=t.value;const ci=catItem(it);
-      if(ci!==before){if(ci&&ITEM_CATS[ci.cat])it.category=ci.cat;if(!SUPPLIER_CATS.includes(it.category)){it.supplier='';it.newSupplier=false}if(!(ci?.sizes||[]).includes(it.variation))it.variation='';
+      if(ci!==before){if(ci&&saleCatMap()[ci.cat])it.category=ci.cat;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}if(!(ci?.sizes||[]).includes(it.variation))it.variation='';
         const pos=t.selectionStart;refreshItemsDom(F1);const ni=F1.querySelector(`[data-item-field="itemName"][data-idx="${idx}"]`);if(ni){ni.focus();try{ni.setSelectionRange(pos,pos)}catch(e){}}}
       syncSaleFromItems(false)}return}
     if(t.dataset.itemField){const idx=Number(t.dataset.idx),fld=t.dataset.itemField,it=saleItems[idx];if(it){it[fld]=t.value;if(fld==='qty'||fld==='rate'){const q=dec(it.qty)??0,r=dec(it.rate);if(r!==null){it.amount=String(r3(q*r));const aInp=F1.querySelector(`[data-item-field="amount"][data-idx="${idx}"]`);if(aInp)aInp.value=it.amount}}syncSaleFromItems(false)}return}
@@ -943,7 +972,7 @@ document.addEventListener('change',async e=>{
   if(t.id==='viewas'){viewAs=t.value;t.blur();done()}
   else if(t.id==='pcashbook'||((t.closest('#rcf')||t.closest('#dpf'))&&t.name==='cashbookId')){const cb=S.cashbooks[t.value],inp=t.id==='pcashbook'?$('#ppaidby'):t.closest('form')?.querySelector(t.closest('#rcf')?'[name=receivedByName]':'[name=paidByName]');if(inp&&cb?.holder&&(!inp.dataset.custom||inp.dataset.auto==='1'||!inp.value.trim())){inp.value=cb.holder;inp.dataset.auto='1';delete inp.dataset.custom}if(t.id==='pcashbook'){draft.pcashbook=t.value;if(inp)draft.ppaidby=inp.value}}
   else if(d.itemProd!==undefined){const idx=Number(d.itemProd),F1=t.closest('form');if(F1)F1.dataset.dirty='1';const it=saleItems[idx];if(it){const nx=makeDefaultItem(t.value);saleItems[idx]={...nx,qty:it.qty,rate:it.rate,amount:it.amount,narration:it.narration,note:it.note,customSpec:it.customSpec};refreshItemsDom(F1)}}
-  else if(d.itemCat!==undefined){const idx=Number(d.itemCat),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.category=t.value;if(!SUPPLIER_CATS.includes(it.category)){it.supplier='';it.newSupplier=false}refreshItemsDom(F1)}}
+  else if(d.itemCat!==undefined){const idx=Number(d.itemCat),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.category=t.value;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}refreshItemsDom(F1)}}
   else if(d.itemSup!==undefined){const idx=Number(d.itemSup),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.newSupplier=t.value==='__new';it.supplier=it.newSupplier?'':t.value;refreshItemsDom(F1);if(it.newSupplier)F1.querySelector(`[data-item-field="supplier"][data-idx="${idx}"]`)?.focus()}}
   else if(d.filter){if(d.filter==='period'){const k=t.value;F.period=k;F.from=k==='month'?today().slice(0,8)+'01':k==='30'?addDays(today(),-30):'';F.to=k==='all'?'':k==='custom'?F.to:today()}else{F[d.filter]=t.value;if(d.filter==='from'||d.filter==='to')F.period='custom'}if(['period','from','to'].includes(d.filter))recPage=0;done()}
   else if(d.tcogs){if(!can('tally'))return;const id=d.tcogs,old=dec(S.jobs[id].tallyCogs),raw=t.value.trim(),v=dec(raw);if(raw!==''&&(v===null||v<0)){toast('Type Actual Tally Exp as a positive amount');t.value=old??'';return}
@@ -955,7 +984,7 @@ document.addEventListener('change',async e=>{
   else if(d.req){const c=S.costs[d.req],inp=$(`[data-reqamt="${d.req}"]`);if(t.checked){reqSel[d.req]=String(requestable(c));inp.value=reqSel[d.req]}else{delete reqSel[d.req];inp.value=''}$('#reqtotal').textContent=reqTotalText()}
   else if(t.name==='addCost'&&t.closest('#exform')){t.closest('form').querySelector('[data-costonly]').hidden=!t.checked}
   else if(t.name==='supplier'&&t.closest('#exform,#xcform')){const F1=t.closest('form'),isNew=t.value==='__new';F1.querySelector('[data-newsup]').hidden=!isNew;F1.elements.sup_name.required=isNew;if(isNew)F1.elements.sup_name.focus()}
-  else if(d.cccat!==undefined){const c=costCards[Number(d.cccat)];if(c){c.category=t.value;if(!SUPPLIER_CATS.includes(c.category)){c.supplier='';c.newSupplier=false}refreshCostCards()}}
+  else if(d.cccat!==undefined){const c=costCards[Number(d.cccat)];if(c){c.category=t.value;if(!saleCatNeedsSup(c.category)){c.supplier='';c.newSupplier=false}refreshCostCards()}}
   else if(d.ccsup!==undefined){const i=Number(d.ccsup),c=costCards[i];if(c){c.newSupplier=t.value==='__new';c.supplier=c.newSupplier?'':t.value;refreshCostCards();if(c.newSupplier)$(`[data-cc="${i}"][data-ccf="supplier"]`)?.focus()}}
   else if(d.ccmatcat!==undefined){const c=costCards[Number(d.ccmatcat)];if(c)c.matCat=t.value}
   else if(d.linecb!==undefined){lineCb[d.linecb]=t.value}

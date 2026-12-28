@@ -55,10 +55,19 @@ const JOB_STATUSES=['Awaiting Costing','Costed / Material Order','In Fabrication
 const STATUS_TONES={'Awaiting Costing':'amber','Costed / Material Order':'blue','In Fabrication':'gold','In Painting / Coating':'blue','Ready for Delivery':'ok','Delivered':'ok','In Installation':'blue','Installed / Handover':'ok','On Hold':'red','Completed':'ok'};
 const DRAWING_EXTS=['.png','.jpg','.jpeg','.webp','.gif','.pdf','.dwg','.dxf'];
 const METHODS=['Bank transfer','Cash','Cheque','Petty cash'];
-const CHANNELS={standard:'Standard Sales',commercial_admin:'Commercial Sales Admin',sales_admin:'Sales By Admin'};
+const DEFAULT_SALE_CHANNELS=[
+  {key:'standard',label:'Standard Sales'},
+  {key:'commercial_admin',label:'Commercial Sales Admin'},
+  {key:'sales_admin',label:'Sales By Admin'}
+];
 const JOB_CATEGORIES=['Commercial Projects','Events','Residential','3rd Party Goods','General'];
-const ITEM_CATS={inhouse:'In-House Fabrication',thirdparty:'3rd Party',showroom:'Showroom',svc_in:'Services In-house',svc_out:'Services Outsource'};
-const SUPPLIER_CATS=['thirdparty','svc_out'];
+const DEFAULT_SALE_CATS=[
+  {key:'inhouse',label:'In-House Fabrication',needSupplier:false},
+  {key:'thirdparty',label:'3rd Party',needSupplier:true},
+  {key:'showroom',label:'Showroom',needSupplier:false},
+  {key:'svc_in',label:'Services In-house',needSupplier:false},
+  {key:'svc_out',label:'Services Outsource',needSupplier:true}
+];
 const DEFAULT_CATALOG=[
   {name:'Parking Shades',cat:'inhouse',items:[
     {name:'Cantilever Shade',sizes:['1 Bay','2 Bay','4 Bay','6 Bay','Custom Size']},
@@ -83,9 +92,15 @@ const DEFAULT_CATALOG=[
   {name:'Commercial & Event Services',cat:'svc_out',items:[]}
 ];
 const catalog=()=>Array.isArray(S.settings.productCatalog)&&S.settings.productCatalog.length?S.settings.productCatalog:DEFAULT_CATALOG;
-const matCats=()=>Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
+const costCats=()=>Array.isArray(S.settings.costCategories)&&S.settings.costCategories.length?S.settings.costCategories:Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
+const saleCats=()=>Array.isArray(S.settings.saleCategories)&&S.settings.saleCategories.length?S.settings.saleCategories:DEFAULT_SALE_CATS;
+const saleCatMap=()=>Object.fromEntries(saleCats().map(c=>[c.key,c.label]));
+const saleCatLabel=k=>saleCatMap()[k]||k||'';
+const saleCatNeedsSup=k=>!!saleCats().find(c=>c.key===k)?.needSupplier;
+const saleChannels=()=>Array.isArray(S.settings.saleChannels)&&S.settings.saleChannels.length?S.settings.saleChannels:DEFAULT_SALE_CHANNELS;
+const saleChannelMap=()=>Object.fromEntries(saleChannels().map(c=>[c.key,c.label]));
 const catalogProduct=name=>catalog().find(p=>p.name===name);
-const lineCat=it=>ITEM_CATS[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':'inhouse';
+const lineCat=it=>saleCatMap()[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':(saleCats()[0]?.key||'inhouse');
 const DEFAULTS={slaCostHours:12,slaOrderHours:48,slaRequestHours:12,fabDays:10,paintDays:3,deliverDays:25,countStart:'first',salesSeesCost:false,brand:'Shades Oman CRM',currency:'OMR',vatRate:5};
 const COLS=['jobs','stages','costs','payments','suppliers','materials','requests','receipts','log','cashbooks','extras','variances'];
 const EXTRA_KINDS={material:'Extra Material',delivery:'Delivery / Crane',fixing:'Fixing / Site Work',other:'Other Extra'};
@@ -225,8 +240,8 @@ function elementOf(c){
   return 'fab';
 }
 const typeOf=c=>c.type||(c.cat==='Steel Fabrication (Outsourced)'||c.cat==='Outsourced fabrication'||c.cat==='3rd Party Goods (Finished)'||(c.supplier&&!c.materialId)?'third':'material');
-const channelOf=j=>CHANNELS[j?.saleChannel]?j.saleChannel:'standard';
-const channelLabel=j=>CHANNELS[channelOf(j)];
+const channelOf=j=>{const m=saleChannelMap();return m[j?.saleChannel]?j.saleChannel:(saleChannels()[0]?.key||'standard')};
+const channelLabel=j=>saleChannelMap()[j?.saleChannel]||saleChannelMap()[channelOf(j)]||j?.saleChannel||'Standard Sales';
 const categoryOf=j=>JOB_CATEGORIES.includes(j?.jobCategory)?j.jobCategory:'General';
 function itemsSummaryText(items){
   return (items||[]).map(it=>{
