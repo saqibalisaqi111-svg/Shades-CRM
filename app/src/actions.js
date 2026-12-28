@@ -160,7 +160,7 @@ async function saveSale(F1){
   if(uploaded?.length){const prev=Array.isArray(S.jobs[id]?.drawings)?S.jobs[id].drawings:[];await put('jobs/'+id,{drawings:[...prev,...uploaded]},true)}
   if(editing){await logIt('Sale edited',`Job ${id}: sale ${f(sale)} (${base.jobCategory})`);toast('Sale updated')}
   else{await logIt('Provisional sale booked',`Job ${id} · ${base.cust} · ${base.jobCategory} · ${f(sale)} (${packedItems.length} lines)`);toast(`Job ${id} booked. Costing clock started.`)}
-  salePresetCat='';salePresetChan='';saleItems=[];F1.remove();location.hash='job-'+id;done();
+  salePresetCat='';saleItems=[];F1.remove();location.hash='job-'+id;done();
 }
 
 /* ---------- cost lines (VAT inclusive, with narration) ---------- */
@@ -513,14 +513,41 @@ function xlsCrmLog(){
   const rows=[head,...crmRows().map(j=>{const d=deliveryState(j),cs=costingState(j);return [j.job,j.cust,categoryOf(j),channelLabel(j),dt(startDate(j))||'',crmAdvSummary(j),j.costingDoneAt?dt(j.costingDoneAt):cs.label,crmReqSummary(j),effectiveStatus(j),j.implRemarks||'',d.planned?dt(d.planned):'',d.done?dt(d.done):'',scheduleState(j).label]})];
   return saveXlsx(`Shades Oman Job log ${today()}.xlsx`,[['Job Log',rows,head.map(()=>16)]]);
 }
+function xlsCategory(cat,chanKey,statKey,qKey){
+  if(!can('export'))return;const cur=CUR(),sc=seesCost(),{filtered}=categoryHubRows({cat,chanKey,statKey,qKey});
+  const head=['Job','Customer','Channel','Products / Scope','Cost status','Status',`Net Sales (${cur})`,...(sc?[`Cost VAT incl. (${cur})`,`GP (${cur})`]:[]),'Schedule'];
+  const rows=[head,...filtered.map(j=>{const c=jobCalc(j);return [j.job,j.cust,channelLabel(j),j.desc||itemsSummaryText(j.items),costingState(j).label,effectiveStatus(j),c.net,...(sc?[c.pending?'':c.total,c.gp===null?'':c.gp]:[]),scheduleState(j).label]})];
+  return saveXlsx(`Shades Oman ${safeId(cat)} ${today()}.xlsx`,[[cat.slice(0,31),rows,head.map(()=>16)]]);
+}
+function xlsReceipts(){
+  if(!can('export'))return;const cur=CUR();
+  const openRows=receiptRows().filter(r=>recJobMatch(r.j.job)&&((!F.from&&!F.to)||inRange(r.e.date)));
+  const pendRows=list('receipts').filter(r=>r.status==='pending'&&recJobMatch(r.job));
+  const appRows=list('receipts').filter(r=>r.status==='approved'&&recJobMatch(r.job));
+  const openSheet=[['Expected','Job','Customer','Stage','Type',`Outstanding (${cur})`],...openRows.map(r=>[r.e.date||'',r.j.job,r.j.cust,r.x.stage,GATES[r.x.gate]||'Not tagged',r.x.amount])];
+  const pendSheet=[['Posted at','Posted by','Job','Customer','Stage','Payment Ledger','Received by',`Amount (${cur})`],...pendRows.map(r=>[dtm(r.postedAt||r.at),r.postedByName||nm(r.postedById,''),r.job,r.cust||S.jobs[r.job]?.cust||'',r.stage||'',r.cashbookName||'',r.receivedByName||'',r.amount])];
+  const appSheet=[['Date','Job','Customer','Stage','Payment Ledger','Received by','Approved by',`Amount (${cur})`],...appRows.map(r=>[r.date||dayOf(r.approvedAt||r.at)||'',r.job,r.cust||S.jobs[r.job]?.cust||'',r.stage||'',r.cashbookName||'',r.receivedByName||'',r.approvedByName||nm(r.approvedById,''),r.amount])];
+  return saveXlsx(`Shades Oman Receipts ${today()}.xlsx`,[['Open Receipts',openSheet,[12,10,22,20,18,14]],['Pending Approval',pendSheet,[17,18,10,22,20,18,18,14]],['Approved',appSheet,[12,10,22,20,18,18,18,14]]]);
+}
+function xlsExtras(){
+  if(!can('export'))return;const cur=CUR(),sc=seesCost();
+  const head=['Date & time','Job','Customer','Type','Description','Qty','Unit',...(sc?[`Cost incl. VAT (${cur})`,'Supplier']:[]),'Entered by','Narration'];
+  const rows=[head,...extrasSorted().map(x=>{const c=S.costs[x.costId],j=S.jobs[x.job];return [dtm(x.at),x.job,j?.cust||'',EXTRA_KINDS[x.kind]||'Extra',x.desc,x.qty,x.unit||'',...(sc?[c?c.total:'',c?.supplier||'']:[]),nm(x.byId,x.byName),x.note||'']})];
+  return saveXlsx(`Shades Oman Extra costs ${today()}.xlsx`,[['Extra Costs',rows,head.map(()=>16)]]);
+}
 function quickExport(){
   if(!can('export'))return;
-  return ({summary:xlsSum,crmlog:xlsCrmLog,requests:xlsLog,pr:prXls,cash:xlsCash,cashbooks:xlsCashbooks,suppliers:xlsSup})[view]?.()
+  return ({
+    summary:xlsSum,crmlog:xlsCrmLog,requests:xlsLog,pr:prXls,cash:xlsCash,cashbooks:xlsCashbooks,
+    suppliers:xlsSup,receipts:xlsReceipts,extra:xlsExtras,
+    commercial:()=>xlsCategory(COMM_CFG.cat,COMM_CFG.chanKey,COMM_CFG.statKey,COMM_CFG.qKey),
+    events:()=>xlsCategory(EV_CFG.cat,EV_CFG.chanKey,EV_CFG.statKey,EV_CFG.qKey),
+  })[view]?.()
     ||(view==='jobs'&&F.jobs==='closed'?xlsClosed():view==='jobs'&&F.jobs==='variance'?xlsVariances():xlsDash());
 }
 
 /* ---------- table sorting ---------- */
-const sortState={},tables=()=>$$('#main .scroll>table'),sortKey=i=>view+'|'+(view==='home'?F.dash:'')+'|'+i;
+const sortState={},tables=()=>$$('#main .scroll>table'),sortKey=i=>view+'|'+(({home:F.dash,jobs:F.jobs,cash:F.cashTab,commercial:F.commTab,events:F.evTab,receipts:F.recTab,admin:F.adminTab,materials:F.matTab,extra:F.extraTab,job:jobTab})[view]||'')+'|'+i;
 function cellVal(td){const inp=td?.querySelector('input,select'),t=(inp?inp.value:td?td.innerText:'').split('\n')[0].replace(/^[▸▾]\s*/,'').trim();
   if(!t||t==='—')return null;const d=t.match(/^(\d{2})-([A-Z][a-z]{2})-(\d{2})/);if(d)return (+d[3])*10000+(MON.indexOf(d[2])/3+1)*100+(+d[1]);
   const x=Number(t.replace(/[,%+]/g,''));return isNaN(x)?t.toLowerCase():x}
@@ -619,7 +646,7 @@ function drawChrome(){
   else if(view==='requests'&&can('request'))ctas.push('<button type="button" class="small" data-act="goNewReq">+ Payment Request</button>');
   else if(view==='suppliers'&&can('master'))ctas.push('<button type="button" class="small" data-act="newSup">+ New Supplier</button>');
   else if(view==='cashbooks'&&canCb())ctas.push('<button type="button" class="small" data-act="newCb">+ New Payment Ledger</button>');
-  if(can('export')&&(['home','summary','crmlog','requests','pr','cash'].includes(view)||(view==='jobs'&&(F.jobs==='closed'||F.jobs==='variance'))||((view==='suppliers'||view==='cashbooks')&&seesCost())))ctas.push('<button type="button" class="small ghost" data-act="quickExport">Export</button>');
+  if(can('export')&&(['home','summary','crmlog','requests','pr','cash','jobs','commercial','events','receipts','extra'].includes(view)||((view==='suppliers'||view==='cashbooks')&&seesCost())))ctas.push('<button type="button" class="small ghost" data-act="quickExport">Export</button>');
   setHtml($('#top-cta'),lastCtaHtml,ctas.join(''),v=>lastCtaHtml=v);
 
   const np=$('#top-notices'),nk=a.length?`${a.length}|${red.length?1:0}`:'h';
@@ -637,7 +664,7 @@ function draw(){
   drawChrome();
   const ae=document.activeElement;
   if(!force&&(m.querySelector('form[data-open] [data-dirty], form[data-dirty]')||(ae&&m.contains(ae)&&ae.matches('input:not([data-q]),textarea,select'))||m.querySelector('form[data-open]:not(#saleform:not([data-id]))')||m.querySelector('[data-sure="1"]')))return;
-  if(!force&&ae?.dataset?.q){const map={summary:sumTable,jobs:jobsTable,suppliers:supTable,crmlog:crmTable,recJob:receiptsTable};if(map[ae.dataset.q]){lastMainHtml=null;$('#qbody').innerHTML=map[ae.dataset.q]();applySort();return}}
+  if(!force&&ae?.dataset?.q){const map={summary:sumTable,jobs:jobsTable,suppliers:supTable,crmlog:crmTable,recJob:receiptsTable,commercial:commBody,events:evBody};if(map[ae.dataset.q]){lastMainHtml=null;$('#qbody').innerHTML=map[ae.dataset.q]();applySort();return}}
   if(!role()){lastMainHtml=null;m.innerHTML=myId?'<h1>Waiting for access</h1><p class="lead">Your sign-in is recorded. Ask Admin to give you a role (Sales, Implementation, or Accounts).</p>':'<h1>Sign in needed</h1>';return}
   const qName=ae&&m.contains(ae)&&ae.dataset?ae.dataset.q:null,qPos=qName&&typeof ae.selectionStart==='number'?ae.selectionStart:null;
   const html=view==='job'?vJob(arg):view==='pr'?vRequest(arg):VIEWS[view]();
@@ -656,7 +683,7 @@ async function resolveNames(){
 }
 
 /* ---------- events ---------- */
-function goSaleForm(cat=''){salePresetCat=cat;salePresetChan='';if(location.hash==='#sales')done();else location.hash='sales';setTimeout(()=>{const f1=$('#saleform');if(f1){f1.scrollIntoView({behavior:'smooth',block:'start'});f1.querySelector('[name=cust]')?.focus()}},60)}
+function goSaleForm(cat=''){salePresetCat=cat;if(location.hash==='#sales')done();else location.hash='sales';setTimeout(()=>{const f1=$('#saleform');if(f1){f1.scrollIntoView({behavior:'smooth',block:'start'});f1.querySelector('[name=cust]')?.focus()}},60)}
 const ACT={
   cancel:t=>{const f1=t.closest('form');f1?.remove();cancelAnimationFrame(raf);forced=true;draw()},
   dashStat:t=>{F.dashStatus=t.dataset.k||'all';done()},
@@ -738,7 +765,7 @@ const ACT={
   cancelLine:async t=>{if(!can('request'))return;const r=S.requests[arg],i=Number(t.dataset.i);if(!armed(t,'Tap again to cancel'))return;
     const lines=r.lines.map((l,k)=>{if(k!==i)return {...l};const paid=lineState(r,l).paid;return paid>0.0005?{...l,amount:paid}:{...l,cancelled:true}});
     if(await put('requests/'+r.no,{lines},true)){await logIt('Request line cancelled',`${r.no} · ${r.lines[i].desc}`);done()}},
-  prPdf:()=>prPdf(),prXls:()=>prXls(),xlsLog:()=>xlsLog(),xlsDash:()=>xlsDash(),xlsCash:()=>xlsCash(),xlsCashbooks:()=>xlsCashbooks(),xlsSum:()=>xlsSum(),xlsClosed:()=>xlsClosed(),xlsCrmLog:()=>xlsCrmLog(),
+  prPdf:()=>prPdf(),
   closedDates:t=>{$('#cdedit').innerHTML=closedDatesForm(S.jobs[t.dataset.id]);$('#cdedit').scrollIntoView({block:'center'})},xlsSup:t=>xlsSup(t.dataset.name),
   newCb:()=>{$('#cbedit').innerHTML=cbForm();$('#cbedit input').focus()},editCb:t=>{$('#cbedit').innerHTML=cbForm(S.cashbooks[t.dataset.id]);$('#cbedit').scrollIntoView({block:'center'})},
   delCb:async t=>{if(!isAdmin())return;const id=t.dataset.id;if(armed(t,'Tap again to delete')&&await del('cashbooks/'+id)){if(cbOpen===id)cbOpen=null;await logIt('Payment ledger deleted',S.cashbooks[id]?.name||id);t.closest('form').remove();done()}},
@@ -756,7 +783,7 @@ const ACT={
     const ro={sales:[...DEFAULT_ROLE_OPTS.sales],impl:[...DEFAULT_ROLE_OPTS.impl],accounts:[...DEFAULT_ROLE_OPTS.accounts]};
     if(await put('meta/settings',{...S.settings,roleOptions:ro,salesSeesCost:false})){await logIt('Role options reset','Restored defaults');toast('Role options reset to defaults');done()}},
   viewDrawings:t=>{const mr=$('#modal-root');if(mr)mr.innerHTML=renderDrawingModal(t.dataset.id)},closeModal:()=>{const mr=$('#modal-root');if(mr)mr.innerHTML=''},
-  delDrawing:async t=>{const job=t.dataset.job,fid=t.dataset.fid,j=S.jobs[job];if(!j||!(can('sale')||can('cost'))||!armed(t,'Tap again to remove'))return;
+  delDrawing:async t=>{const job=t.dataset.job,fid=t.dataset.fid,j=S.jobs[job];if(!j||!(can('sale')||can('cost')||can('stage'))||!armed(t,'Tap again to remove'))return;
     if(await put('jobs/'+job,{drawings:(j.drawings||[]).filter(x=>x.id!==fid)},true)){await logIt('Drawing removed',`Job ${job}`);toast('Drawing removed');done()}},
   recPage:t=>{recPage=Math.max(0,Number(t.dataset.p)||0);done()},
   page:t=>{const pg=pages[t.dataset.key];if(!pg)return;pg.p=Math.max(0,Number(t.dataset.p)||0);const tb=t.closest('.pager')?.previousElementSibling;if(tb&&tb.getBoundingClientRect().top<0)tb.scrollIntoView({block:'start'});done()},
@@ -853,7 +880,7 @@ const SUBMIT={
     if(v.deliveredAt!==undefined&&v.deliveredAt!==was){if(v.deliveredAt&&v.deliveredAt>today())return toast('Delivered date cannot be in the future');upd.deliveredAt=v.deliveredAt||null;upd.deliveredManual=!!v.deliveredAt}
     const done1=v.deliveredAt!==undefined?v.deliveredAt:was;if(done1&&start&&done1<start)return toast('Delivered date is before the start date');
     if(await put('jobs/'+id,upd,true)){S.jobs[id]={...S.jobs[id],...upd};IX=null;await logIt('Closed job dates saved',`Job ${id}`);toast('Dates saved');F1.remove();document.activeElement.blur();done()}},
-  drawform:async F1=>{if(!(can('sale')||can('cost')))return;const id=F1.dataset.job,j=S.jobs[id];if(!j||j.closed)return;const btn=F1.querySelector('button');btn.disabled=true;
+  drawform:async F1=>{if(!(can('sale')||can('cost')||can('stage')))return;const id=F1.dataset.job,j=S.jobs[id];if(!j||j.closed)return;const btn=F1.querySelector('button');btn.disabled=true;
     const up=await uploadDrawings(id,F1);btn.disabled=false;if(up===null)return;if(!up.length)return toast('Choose a Technical or Site drawing file first');
     if(await put('jobs/'+id,{drawings:[...(j.drawings||[]),...up]},true)){await logIt('Drawings uploaded',`Job ${id}: ${up.map(x=>x.name).join(', ')}`);toast(`${up.length} drawing${up.length===1?'':'s'} uploaded`);F1.reset();delete F1.dataset.dirty;done()}}
 };
@@ -880,7 +907,7 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target,F1=t.closest('form');if(F1)F1.dataset.dirty='1';
-  if(t.dataset.q){Q[t.dataset.q]=t.value;if(t.dataset.q==='recJob')recPage=0;const map={summary:sumTable,jobs:jobsTable,suppliers:supTable,crmlog:crmTable,recJob:receiptsTable};if(map[t.dataset.q]){lastMainHtml=null;$('#qbody').innerHTML=map[t.dataset.q]();applySort()}else done();return}
+  if(t.dataset.q){Q[t.dataset.q]=t.value;if(t.dataset.q==='recJob')recPage=0;const map={summary:sumTable,jobs:jobsTable,suppliers:supTable,crmlog:crmTable,recJob:receiptsTable,commercial:commBody,events:evBody};if(map[t.dataset.q]){lastMainHtml=null;$('#qbody').innerHTML=map[t.dataset.q]();applySort()}else done();return}
   if(['reqnote','pdate','pmethod','pref','pcashbook','ppaidby'].includes(t.id))draft[t.id]=t.value;
   if(t.id==='ppaidby'||(F1?.id==='rcf'&&t.name==='receivedByName')||(F1?.id==='dpf'&&t.name==='paidByName')){t.dataset.custom=t.value.trim()?'1':'';delete t.dataset.auto}
   if(t.id==='mq'){mQ=t.value;filterMatRows();return}
@@ -921,7 +948,7 @@ document.addEventListener('change',async e=>{
   else if(d.filter){if(d.filter==='period'){const k=t.value;F.period=k;F.from=k==='month'?today().slice(0,8)+'01':k==='30'?addDays(today(),-30):'';F.to=k==='all'?'':k==='custom'?F.to:today()}else{F[d.filter]=t.value;if(d.filter==='from'||d.filter==='to')F.period='custom'}if(['period','from','to'].includes(d.filter))recPage=0;done()}
   else if(d.tcogs){if(!can('tally'))return;const id=d.tcogs,old=dec(S.jobs[id].tallyCogs),raw=t.value.trim(),v=dec(raw);if(raw!==''&&(v===null||v<0)){toast('Type Actual Tally Exp as a positive amount');t.value=old??'';return}
     const val=v===null?null:r3(v);if(val===old)return;
-    if(await put('jobs/'+id,{tallyCogs:val,tallyCogsById:myId||null,tallyCogsAt:new Date().toISOString()},true)){S.jobs[id]={...S.jobs[id],tallyCogs:val};IX=null;refreshClosed(id);toast('Actual Tally Exp saved');await logIt('Actual Tally Exp entered',`Job ${id}: ${old===null?'blank':f(old)} → ${val===null?'blank':f(val)}`)}else t.value=old??''}
+    if(await put('jobs/'+id,{tallyCogs:val,tallyCogsById:myId||null,tallyCogsAt:new Date().toISOString()},true)){S.jobs[id]={...S.jobs[id],tallyCogs:val};IX=null;refreshClosed(id);if(view==='job')done();toast('Actual Tally Exp saved');await logIt('Actual Tally Exp entered',`Job ${id}: ${old===null?'blank':f(old)} → ${val===null?'blank':f(val)}`)}else t.value=old??''}
   else if(d.quickStatus){const id=d.quickStatus;t.disabled=true;if(!await setJobStatus(id,t.value)){t.disabled=false;t.value=effectiveStatus(S.jobs[id])}}
   else if(d.quickRemark){const id=d.quickRemark;t.disabled=true;if(!await setJobRemark(id,t.value))t.disabled=false}
   else if(d.reqjob!==undefined){reqJob=t.value;done()}

@@ -196,7 +196,7 @@ function vSummary(){
 const nextJobNo=()=>{const n=Object.keys(S.jobs).filter(k=>/^\d+$/.test(k)).map(Number);return n.length?String(Math.max(...n)+1):'1001'};
 const saleStageRow=(name,gate,s)=>{s=s||{};return `<tr data-row data-id="${esc(s._id||'')}"><td><input name="st_name" value="${esc(s.stage??name??'')}" aria-label="Stage"></td><td><select name="st_gate" aria-label="Type"><option value="">Choose…</option>${opts(GATES,s.gate??gate)}</select></td><td><input name="st_pct" class="amt" inputmode="decimal" aria-label="Percent" placeholder="%"></td><td><input name="st_amount" class="amt" inputmode="decimal" aria-label="Amount" value="${esc(s.amount??'')}"></td><td><input type="date" name="st_due" aria-label="Expected date" value="${esc(s.due||'')}"></td></tr>`};
 
-let saleItems=[],salePresetCat='',salePresetChan='',saleDescManual=false,saleAmtManual=false;
+let saleItems=[],salePresetCat='',saleDescManual=false,saleAmtManual=false;
 const supplierNames=()=>[...new Set(list('suppliers').map(s=>String(s.name||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const catItem=it=>{const n=String(it.itemName||'').trim().toLowerCase();return n?(catalogProduct(it.product)?.items||[]).find(x=>String(x.name).toLowerCase()===n):null};
 const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0];return {product:p.name,category:ITEM_CATS[p.cat]?p.cat:'inhouse',itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
@@ -245,7 +245,7 @@ function saleForm(j){
   const st=j?stagesOf(j.job):[];
   saleItems=j&&Array.isArray(j.items)?j.items.map((x,i)=>unpackItem({...x,lid:saleLineKey(x,i)})):[];
   saleDescManual=!!(j&&j.desc);saleAmtManual=!!(j&&j.sale);
-  const ch=j?channelOf(j):(salePresetChan||'standard'),cat=j?categoryOf(j):(salePresetCat||'Commercial Projects');
+  const ch=j?channelOf(j):'standard',cat=j?categoryOf(j):(salePresetCat||'Commercial Projects');
   return `<form class="card" id="saleform" data-open ${j?`data-id="${esc(j.job)}"`:''}><div class="form-tabs" role="tablist">
     <button type="button" class="form-tab on" data-act="tab" data-tab="sf-info">Basic Info</button>
     <button type="button" class="form-tab" data-act="tab" data-tab="sf-products">Sales Lines (${saleItems.length})</button>
@@ -292,7 +292,7 @@ function saleForm(j){
 }
 function vSales(){
   return `<p class="lead">Book provisional Shades Oman sales with duplicate-number protection, multi-line narration, and automatic VAT/Net Sales calculation.</p>
-  ${can('sale')?saleForm():'<p class="note">Only Sales and Admin can book a provisional sale.</p>'}`;
+  ${can('sale')?saleForm():'<p class="note">Your role does not have permission to book a provisional sale.</p>'}`;
 }
 
 /* ---------- jobs list, closed reconciliation & cost variance ---------- */
@@ -409,26 +409,40 @@ function vJobs(){
 }
 
 /* ---------- Commercial Projects & Events hubs ---------- */
-function vCategoryHub({cat,tabKey,chanKey,statKey,qKey,lead}){
-  const allCat=saleJobs().filter(j=>categoryOf(j)===cat),chan=F[chanKey],stat=F[statKey],sc=seesCost();
+function categoryHubRows({cat,chanKey,statKey,qKey}){
+  const allCat=saleJobs().filter(j=>categoryOf(j)===cat),chan=F[chanKey],stat=F[statKey];
   const filtered=allCat.filter(j=>(chan==='all'||channelOf(j)===chan)&&(stat==='all'||(stat==='closed'?j.closed:!j.closed))&&hit(Q[qKey],j.job,j.cust,j.loc,j.desc,channelLabel(j),itemsSummaryText(j.items),effectiveStatus(j)));
-  const T=totals(filtered),tabs=[['jobs','Jobs',filtered.length]];if(sc)tabs.push(['costs','Cost lines'],['suppliers','Suppliers']);
+  return {allCat,filtered,stat,T:totals(filtered)};
+}
+function categoryHubBody({cat,tabKey,chanKey,statKey,qKey}){
+  const {filtered,T}=categoryHubRows({cat,chanKey,statKey,qKey}),sc=seesCost();
+  const tabs=[['jobs','Jobs',filtered.length]];if(sc)tabs.push(['costs','Cost lines'],['suppliers','Suppliers']);
   const curTab=tabs.some(t=>t[0]===F[tabKey])?F[tabKey]:'jobs';
-  let body='';
   if(curTab==='jobs'){
     const rows=filtered.map(j=>{const c=jobCalc(j);return `<tr class="click" data-job="${esc(j.job)}">${jobSub(j)}<td>${chanChip(j)}</td>${scopeTd(j)}<td>${costChip(j)}</td><td>${quickStatusSel(j)}</td><td class="n">${f(c.net)}</td>${sc?`<td class="n">${c.pending?'—':f(c.total)}</td><td class="n">${c.gp===null?'—':fs(c.gp)}</td>`:''}<td>${schedChip(j)}</td></tr>`}).join('')||empty(sc?10:8,`No ${cat.toLowerCase()} match this filter.`);
-    body=tbl(['Job','Customer','Channel','Products / Scope','Cost status','Status',[`Net Sales (${CUR()})`,'n'],...(sc?[[`Cost VAT incl. (${CUR()})`,'n'],[`GP (${CUR()})`,'n']]:[]),'Schedule'],rows+(filtered.length?`<tr class="tot"><td colspan="6">Total (${filtered.length}) · ${CUR()}</td><td class="n">${f(T.net)}</td>${sc?`<td class="n">${f(T.total)}</td><td class="n">${fs(T.gp)}</td>`:''}<td></td></tr>`:''));
-  }else if(curTab==='costs'){
+    return tbl(['Job','Customer','Channel','Products / Scope','Cost status','Status',[`Net Sales (${CUR()})`,'n'],...(sc?[[`Cost VAT incl. (${CUR()})`,'n'],[`GP (${CUR()})`,'n']]:[]),'Schedule'],rows+(filtered.length?`<tr class="tot"><td colspan="6">Total (${filtered.length}) · ${CUR()}</td><td class="n">${f(T.net)}</td>${sc?`<td class="n">${f(T.total)}</td><td class="n">${fs(T.gp)}</td>`:''}<td></td></tr>`:''));
+  }
+  if(curTab==='costs'){
     const jobSet=new Set(filtered.map(j=>j.job)),clines=list('costs').filter(c=>jobSet.has(c.job)).sort((a,b)=>COLL.compare(String(a.job),String(b.job))||byIdSort(a,b));
     const rows=clines.map(c=>{const j=S.jobs[c.job],p=costPaid(c._id),due=dueOf(c);return `<tr class="click" data-job="${esc(c.job)}"><td><b>${esc(c.job)}</b></td><td>${esc(j?.cust||'')}</td><td>${j?chanChip(j):''}</td><td>${esc(c.desc)}${c.narration?`<div class="by">${esc(c.narration)}</div>`:''}<div class="by">${esc(c.cat)}</div></td><td>${ELEMENTS[elementOf(c)]}</td><td>${esc(c.supplier||'—')}</td><td class="n">${f(c.total)}</td><td class="n">${f(p)}</td><td class="n">${f(due)}</td><td>${due<=0.0005?chip(costVariance(c)>0?'Var closed':'Paid','ok'):p>0.0005?chip('Part paid','amber'):chip('Unpaid')}</td></tr>`}).join('')||empty(10,`No cost lines for ${cat.toLowerCase()}.`);
-    body=tbl(['Job','Customer','Channel','Cost line &amp; Narration','Element','Supplier',[`Cost (${CUR()})`,'n'],[`Paid (${CUR()})`,'n'],[`Payable (${CUR()})`,'n'],'Status'],rows+(clines.length?`<tr class="tot"><td colspan="6">Total (${clines.length} lines) · ${CUR()}</td><td class="n">${f(sum(clines,c=>c.total))}</td><td class="n">${f(sum(clines,c=>costPaid(c._id)))}</td><td class="n">${f(sum(clines,dueOf))}</td><td></td></tr>`:''));
-  }else{
-    const jobSet=new Set(filtered.map(j=>j.job)),sm=new Map();
-    for(const c of list('costs')){if(!jobSet.has(c.job))continue;const name=supKey(c);if(!name)continue;const k=name.toLowerCase();if(!sm.has(k))sm.set(k,{name,jobs:new Set(),booked:0,paid:0,payable:0});const r=sm.get(k);r.jobs.add(c.job);r.booked+=num(c.total);r.paid+=costPaid(c._id);r.payable+=dueOf(c)}
-    const srows=[...sm.values()].sort((a,b)=>b.payable-a.payable||b.booked-a.booked);
-    const rows=srows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td>${[...r.jobs].map(jobLink).join(' · ')}</td><td class="n">${f(r.booked)}</td><td class="n">${f(r.paid)}</td><td class="n">${f(r.payable)}</td></tr>`).join('')||empty(5,`No supplier lines for ${cat.toLowerCase()}.`);
-    body=tbl(['Supplier','Jobs',[`Booked (${CUR()})`,'n'],[`Paid (${CUR()})`,'n'],[`Payable (${CUR()})`,'n']],rows+(srows.length?`<tr class="tot"><td colspan="2">Total (${srows.length} suppliers) · ${CUR()}</td><td class="n">${f(sum(srows,r=>r.booked))}</td><td class="n">${f(sum(srows,r=>r.paid))}</td><td class="n">${f(sum(srows,r=>r.payable))}</td></tr>`:''));
+    return tbl(['Job','Customer','Channel','Cost line &amp; Narration','Element','Supplier',[`Cost (${CUR()})`,'n'],[`Paid (${CUR()})`,'n'],[`Payable (${CUR()})`,'n'],'Status'],rows+(clines.length?`<tr class="tot"><td colspan="6">Total (${clines.length} lines) · ${CUR()}</td><td class="n">${f(sum(clines,c=>c.total))}</td><td class="n">${f(sum(clines,c=>costPaid(c._id)))}</td><td class="n">${f(sum(clines,dueOf))}</td><td></td></tr>`:''));
   }
+  const jobSet=new Set(filtered.map(j=>j.job)),sm=new Map();
+  for(const c of list('costs')){if(!jobSet.has(c.job))continue;const name=supKey(c);if(!name)continue;const k=name.toLowerCase();if(!sm.has(k))sm.set(k,{name,jobs:new Set(),booked:0,paid:0,payable:0});const r=sm.get(k);r.jobs.add(c.job);r.booked+=num(c.total);r.paid+=costPaid(c._id);r.payable+=dueOf(c)}
+  const srows=[...sm.values()].sort((a,b)=>b.payable-a.payable||b.booked-a.booked);
+  const rows=srows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td>${[...r.jobs].map(jobLink).join(' · ')}</td><td class="n">${f(r.booked)}</td><td class="n">${f(r.paid)}</td><td class="n">${f(r.payable)}</td></tr>`).join('')||empty(5,`No supplier lines for ${cat.toLowerCase()}.`);
+  return tbl(['Supplier','Jobs',[`Booked (${CUR()})`,'n'],[`Paid (${CUR()})`,'n'],[`Payable (${CUR()})`,'n']],rows+(srows.length?`<tr class="tot"><td colspan="2">Total (${srows.length} suppliers) · ${CUR()}</td><td class="n">${f(sum(srows,r=>r.booked))}</td><td class="n">${f(sum(srows,r=>r.paid))}</td><td class="n">${f(sum(srows,r=>r.payable))}</td></tr>`:''));
+}
+const COMM_CFG={cat:'Commercial Projects',tabKey:'commTab',chanKey:'commChan',statKey:'commStat',qKey:'commercial'};
+const EV_CFG={cat:'Events',tabKey:'evTab',chanKey:'evChan',statKey:'evStat',qKey:'events'};
+const commBody=()=>categoryHubBody(COMM_CFG);
+const evBody=()=>categoryHubBody(EV_CFG);
+function vCategoryHub(cfg){
+  const {cat,tabKey,chanKey,statKey,qKey,lead}=cfg,sc=seesCost();
+  const {allCat,filtered,stat,T}=categoryHubRows(cfg);
+  const tabs=[['jobs','Jobs',filtered.length]];if(sc)tabs.push(['costs','Cost lines'],['suppliers','Suppliers']);
+  const curTab=tabs.some(t=>t[0]===F[tabKey])?F[tabKey]:'jobs';
+  const body=categoryHubBody(cfg);
   return `<p class="lead">${lead}</p>`+subtabs(tabKey,curTab,tabs)+kpiGrid([
     [`${esc(cat)} (${stat==='all'?'All':stat==='closed'?'Closed':'Open'})`,filtered.length,`${allCat.filter(j=>!j.closed).length} active total`,'gold'],
     [`Net Sales (${CUR()})`,f(T.net),`Incl. VAT ${f(T.sale)} · Recv ${f(T.receivable)}`],
@@ -436,15 +450,15 @@ function vCategoryHub({cat,tabKey,chanKey,statKey,qKey,lead}){
     sc?[`GP (costed, ${CUR()})`,f(T.gp),T.gpNet?(T.gp/T.gpNet*100).toFixed(1)+'% of Net Sales':'','net']:null
   ])+`<div class="toolbar"><div class="filter-group">${seg(statKey,stat,[['open','Open'],['closed','Closed'],['all','All']])}</div><div class="filter-group">${chanSelect(chanKey)}${searchBox(qKey,`Search ${cat.toLowerCase()}, job, customer`)}</div></div><div id="qbody">${body}</div>`;
 }
-const vCommercial=()=>vCategoryHub({cat:'Commercial Projects',tabKey:'commTab',chanKey:'commChan',statKey:'commStat',qKey:'commercial',lead:'Tailored view for Shades Oman Commercial Projects with cost lines, narrations, and supplier tracking.'});
-const vEvents=()=>vCategoryHub({cat:'Events',tabKey:'evTab',chanKey:'evChan',statKey:'evStat',qKey:'events',lead:'Tailored view for Shades Oman Events & Exhibitions — track structures, canopies, cost lines, and supplier ledgers.'});
+const vCommercial=()=>vCategoryHub({...COMM_CFG,lead:'Tailored view for Shades Oman Commercial Projects with cost lines, narrations, and supplier tracking.'});
+const vEvents=()=>vCategoryHub({...EV_CFG,lead:'Tailored view for Shades Oman Events & Exhibitions — track structures, canopies, cost lines, and supplier ledgers.'});
 
 /* ---------- one job ---------- */
 let jobTab='',jobTabFor='';
 function vJob(id){
   const j=S.jobs[id];if(!j)return '<h1>Job not found</h1><p><a href="#jobs">Back to jobs</a></p>';
   const c=jobCalc(j),cs=linesOf(id),cost=costingState(j),d=deliveryState(j),g=installGate(j),stage=stageName(j),open=openReceipts(j),sched=scheduleState(j);
-  const sc=seesCost(),canCost=can('cost')&&!j.closed,canStage=can('stage')&&!j.closed,drs=j.drawings||[],canDraw=(can('sale')||can('cost'))&&!j.closed;
+  const sc=seesCost(),canCost=can('cost')&&!j.closed,canStage=can('stage')&&!j.closed,drs=j.drawings||[],canDraw=(can('sale')||can('cost')||can('stage'))&&!j.closed;
   const tally=dec(j.tallyCogs),diff=tally!==null&&c.budgetTotal>0?r3(tally-c.total):null;
   let h=`<p><a href="#jobs">← Jobs</a></p><h1>${isOverhead(j)?'General Cost':`${esc(j.job)} · ${esc(j.cust)}`}</h1>
   <div class="bar">${catChip(j)} ${chanChip(j)} ${quickStatusSel(j)} ${sched.reasons.length?chip(sched.label,sched.cls)+sched.reasons.map(r=>chip(esc(r),sched.cls)).join(''):chip(sched.label,sched.cls)} ${drawingsBtn(j)}
@@ -617,7 +631,7 @@ function vRequests(){
     show.map(({r,s})=>`<tr class="click ${s.level?'late':''}" data-pr="${esc(r.no)}"><td><b>${esc(r.no)}</b></td><td>${dtm(r.at)}</td><td>${byWho(r)}</td><td>${esc([...new Set(r.lines.map(l=>jobName(l.job)))].join(', '))}</td><td class="n">${f(s.asked)}</td><td class="n">${f(s.paid)}</td><td class="n">${f(s.pending)}</td><td>${dtm(s.lastAt)}</td><td>${s.pending>0.0005?dur(ix().now-ts(r.at))+' waiting':s.lastAt?dur(ts(s.lastAt)-ts(r.at)):''}</td><td>${chip(s.status,s.status==='Paid'?'ok':s.status==='Pending'||s.status==='Part paid'?'amber':'')}${s.level?' '+chip(s.level===2?(s.pending>0?'Late funds might affect delivery':'Paid late, over 48h'):(s.pending>0?'Late payment':'Paid late'),s.level===2&&s.pending>0?'crit':'red'):''}</td></tr>`).join('')||empty(10,'No requests here.'));
 }
 function vNewRequest(){
-  if(!can('request'))return '<p class="lead">Only Implementation and Admin can raise a payment request.</p>';
+  if(!can('request'))return '<p class="lead">Your role does not have permission to raise a payment request.</p>';
   const js=jobsSorted().filter(j=>linesOf(j.job).some(c=>requestable(c)>0.0005));
   if(reqJob&&!js.some(j=>j.job===reqJob))reqJob='';
   for(const id in reqSel)if(!S.costs[id]||requestable(S.costs[id])<=0.0005)delete reqSel[id];
@@ -691,7 +705,7 @@ function receiptsTable(){
 }
 function vReceipts(){
   const rows=receiptRows(),pendCount=list('receipts').filter(r=>r.status==='pending').length;
-  return `<p class="lead">Open client receipts: <b>${f(sum(rows,r=>r.x.amount))} ${CUR()}</b>. Sales &amp; Implementation post receipts for Accounts / Admin approval.</p>
+  return `<p class="lead">Open client receipts: <b>${f(sum(rows,r=>r.x.amount))} ${CUR()}</b>. Authorized roles post receipts for approval.</p>
   <datalist id="rec-jobs-list">${saleJobs().map(j=>`<option value="${esc(j.job)}">${esc(j.job)} · ${esc(j.cust)}</option>`).join('')}</datalist>
   ${subtabs('recTab',F.recTab,[['open','Receipts',rows.length],['posted','Posted by Sales / Impl',pendCount,pendCount>0],['approved','Approved']])}
   <div class="toolbar"><div class="filter-group">${periodSelect()}<label>Job <input type="search" data-q="recJob" list="rec-jobs-list" value="${esc(Q.recJob)}" placeholder="All jobs (type Job #)" aria-label="Filter by Job"></label></div></div>

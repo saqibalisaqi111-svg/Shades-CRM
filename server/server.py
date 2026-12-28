@@ -30,7 +30,6 @@ SALES_HIDDEN_FIELDS = {'jobs': ('tallyCogs', 'costRevs'), 'materials': ('rate',)
 ALLOWED_EXTS = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
                 '.gif': 'image/gif', '.pdf': 'application/pdf', '.dwg': 'application/octet-stream', '.dxf': 'application/dxf'}
 INLINE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf'}
-LOCKERS = {'jobs': ('sales',), 'requests': ('impl', 'accounts'), 'stages': ('accounts',)}
 FAILS = {}
 DUMMY_HASH = hash_password('not-a-real-password')
 store, setup_code = None, None
@@ -185,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options', 'SAMEORIGIN' if frame_self else 'DENY')
         self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('Content-Security-Policy', CSP_FRAME_SELF if frame_self else CSP)
+        if self.is_https():
+            self.send_header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
         if cache_control:
             self.send_header('Cache-Control', cache_control)
         elif not ctype.startswith('application/javascript'):
@@ -219,8 +220,11 @@ class Handler(BaseHTTPRequestHandler):
     def user(self):
         return store.session_user(self.token())
 
+    def is_https(self):
+        return SECURE or (TRUST_PROXY and self.headers.get('X-Forwarded-Proto', '').lower() == 'https')
+
     def cookie(self, value, age):
-        return ('Set-Cookie', f'crm={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}' + ('; Secure' if SECURE else ''))
+        return ('Set-Cookie', f'crm={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}' + ('; Secure' if self.is_https() else ''))
 
     def csrf(self):
         return hashlib.sha256(('csrf:' + (self.token() or '')).encode()).hexdigest()

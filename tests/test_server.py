@@ -293,6 +293,18 @@ class TestShadesOmanCRM(unittest.TestCase):
         self.assertIn('costs', {d['p'].split('/')[0] for d in sync_sales_with_cost['docs']})
         st_ex_denied, _ = self.sales.write('set', 'extras/X-TEST', {'job': 'SO-1001', 'kind': 'material', 'desc': 'Extra bolt', 'qty': 1})
         self.assertEqual(st_ex_denied, 403)
+        # Role with ONLY variance (no status/receipt) may still append variance entry to statusLog
+        self.assertEqual(self.admin.write('update', 'meta/settings', {'roleOptions': {
+            'sales': ['sale', 'status'],
+            'impl': list(crm_rules.DEFAULT_ROLE_OPTS['impl']),
+            'accounts': ['variance'],
+        }})[0], 200)
+        st_var_log, res_vl = self.acct.write('update', 'jobs/SO-1001', {'statusLog': [
+            {'kind': 'status', 'status': 'Awaiting Costing', 'note': 'Booked', 'at': '2026-12-28T10:00:00Z'},
+            {'kind': 'status', 'status': 'In Painting / Coating', 'note': 'Powder coating started', 'at': '2026-12-28T12:00:00Z'},
+            {'kind': 'costing', 'title': 'Variance note', 'note': 'test', 'at': '2026-12-28T12:30:00Z'},
+        ]})
+        self.assertEqual(st_var_log, 200, res_vl)
         # Restore defaults
         self.assertEqual(self.admin.write('update', 'meta/settings', {'roleOptions': {k: list(v) for k, v in crm_rules.DEFAULT_ROLE_OPTS.items()}})[0], 200)
 
@@ -405,6 +417,20 @@ class TestShadesOmanCRM(unittest.TestCase):
             rules_src = fh.read()
         self.assertNotIn('ACC_BOOK', rules_src)
         self.assertNotIn('only_booking', rules_src)
+        self.assertNotIn('ACCOUNTS_JOB', rules_src)
+        with open(os.path.join(ROOT, 'server', 'server.py'), encoding='utf-8') as fh:
+            srv_src = fh.read()
+        self.assertIn('SameSite=Lax', srv_src)
+        self.assertIn('Strict-Transport-Security', srv_src)
+        self.assertNotIn('LOCKERS', srv_src)
+        with open(os.path.join(ROOT, 'server', 'wsgi.py'), encoding='utf-8') as fh:
+            wsgi_src = fh.read()
+        self.assertIn('MAX_UPLOAD_BODY', wsgi_src)
+        with open(os.path.join(ROOT, 'server', 'store.py'), encoding='utf-8') as fh:
+            store_src = fh.read()
+        self.assertNotIn('_req_by_job', store_src)
+        self.assertNotIn('def full_backup', store_src)
+        self.assertNotIn('salePresetChan', script)
 
 
 if __name__ == '__main__':

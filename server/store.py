@@ -1,6 +1,6 @@
 """SQLite storage with write-through in-memory cache, indexes, sessions, leases, and audit trail."""
 from collections import OrderedDict
-import contextlib, copy, hashlib, hmac, json, os, re, secrets, shutil, sqlite3, sys, tempfile, threading, time, zipfile
+import contextlib, copy, hashlib, hmac, json, os, re, secrets, shutil, sqlite3, sys, threading, time
 from datetime import datetime, timezone
 
 COLLECTIONS = ('jobs', 'stages', 'costs', 'payments', 'suppliers', 'materials', 'requests',
@@ -91,13 +91,9 @@ class Store:
             newest = self.db.execute('SELECT MAX(rev) FROM docs').fetchone()[0] or 0
             if newest < self._rev:
                 return self._load_cache()
-            requests_changed = False
             for path, coll, doc_id, raw, gone, rev in self.db.execute(
                     'SELECT path,coll,id,data,deleted,rev FROM docs WHERE rev>? ORDER BY rev ASC', (self._rev,)).fetchall():
                 self._remember(path, coll, doc_id, None if gone else _parse(path, raw), rev)
-                requests_changed |= coll == 'requests'
-            if requests_changed:
-                self._rebuild_req_index()
             self._load_accounts()
 
     def _remember(self, path, coll, doc_id, doc, rev):
@@ -112,9 +108,8 @@ class Store:
             self._docs[path] = doc
             if coll in self._by_coll:
                 self._by_coll[coll][doc_id] = doc
-        if coll != 'requests':
-            self._index_remove(coll, doc_id, old)
-            self._index_add(coll, doc_id, doc)
+        self._index_remove(coll, doc_id, old)
+        self._index_add(coll, doc_id, doc)
 
     def _load_accounts(self):
         self._users_by_id, self._users_by_name = {}, {}
@@ -137,7 +132,6 @@ class Store:
             self._rev = 0
             self._by_job = {'costs': {}, 'stages': {}}
             self._paid_by_cost = {}
-            self._req_by_job = {}
             for path, coll, doc_id, raw, gone, rev in self.db.execute(
                     'SELECT path,coll,id,data,deleted,rev FROM docs ORDER BY rev ASC').fetchall():
                 doc = None if gone else _parse(path, raw)
@@ -178,21 +172,6 @@ class Store:
             cid = _key(doc.get('costId'))
             if cid:
                 self._paid_by_cost[cid] = self._paid_by_cost.get(cid, 0.0) + _num(doc.get('amount'))
-        elif coll == 'requests':
-            lines = doc.get('lines')
-            for line in lines if isinstance(lines, list) else ():
-                if isinstance(line, dict) and not line.get('cancelled') and _key(line.get('job')):
-                    self._req_by_job.setdefault(line['job'], []).append({
-                        'desc': line.get('desc') or '',
-                        'requestNo': doc.get('no') or doc_id,
-                        'at': doc.get('at') or '',
-                        'costId': line.get('costId') or '',
-                    })
-
-    def _rebuild_req_index(self):
-        self._req_by_job = {}
-        for req_id, doc in self._by_coll['requests'].items():
-            self._index_add('requests', req_id, doc)
 
     # ---------- documents & indexes ----------
     def get(self, path):
@@ -211,14 +190,6 @@ class Store:
     def paid_on(self, cost_id):
         with self.lock:
             return self._paid_by_cost.get(cost_id, 0.0)
-
-    def req_lines_for_job(self, job_id):
-        with self.lock:
-            return list(self._req_by_job.get(job_id, ()))
-
-    def all_req_lines(self):
-        with self.lock:
-            return {k: list(v) for k, v in self._req_by_job.items()}
 
     def job_exists_ci(self, job_id, exclude_id=None):
         """Case-insensitive duplicate Sales / Job number check."""
@@ -296,13 +267,9 @@ class Store:
         else:
             self._docs[path] = cached
             self._by_coll[coll][doc_id] = cached
-        if coll == 'requests':
-            if not self._bulk:
-                self._rebuild_req_index()
-        else:
-            self._index_remove(coll, doc_id, old)
-            if cached is not None:
-                self._index_add(coll, doc_id, cached)
+        self._index_remove(coll, doc_id, old)
+        if cached is not None:
+            self._index_add(coll, doc_id, cached)
 
     def acquire(self, path, holder, ttl_ms):
         with self.lock:
@@ -464,14 +431,10 @@ class Store:
                             count += 1
             finally:
                 self._bulk = False
-            self._rebuild_req_index()
         return count
 
-    def uploads_dir(self):
-        return os.path.join(os.path.dirname(os.path.abspath(self.filename)), 'uploads')
-
     def mirror_uploads(self, target):
-        source, copied = self.uploads_dir(), 0
+        source, copied = os.path.join(os.path.dirname(os.path.abspath(self.filename)), 'uploads'), 0
         for folder, _, files in os.walk(source):
             for name in files:
                 src = os.path.join(folder, name)
@@ -483,55 +446,7 @@ class Store:
                     copied += 1
         return copied
 
-    def full_backup(self, target):
-        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-        count = 0
-        with tempfile.TemporaryDirectory() as tmp:
-            snapshot = os.path.join(tmp, 'crm.sqlite')
-            self.backup_file(snapshot)
-            with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as z:
-                z.write(snapshot, 'crm.sqlite')
-                for folder, _, files in os.walk(self.uploads_dir()):
-                    for name in files:
-                        src = os.path.join(folder, name)
-                        z.write(src, 'uploads/' + os.path.relpath(src, self.uploads_dir()).replace(os.sep, '/'))
-                        count += 1
-        return count
-
     def backup_file(self, target):
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
         with self.lock, contextlib.closing(sqlite3.connect(target)) as copy_db:
             self.db.backup(copy_db)
-
-
-def restore_backup(archive, filename):
-    data_dir = os.path.dirname(os.path.abspath(filename))
-    os.makedirs(data_dir, exist_ok=True)
-    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory(dir=data_dir) as tmp:
-        names = z.namelist()
-        if 'crm.sqlite' not in names:
-            raise ValueError('Not a Shades Oman CRM full backup')
-        z.extract('crm.sqlite', tmp)
-        fresh = os.path.join(tmp, 'crm.sqlite')
-        with contextlib.closing(sqlite3.connect(fresh)) as db:
-            if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                raise ValueError('The database in this backup is damaged: nothing was changed')
-        if os.path.exists(filename):
-            with contextlib.closing(sqlite3.connect(filename)) as old, \
-                    contextlib.closing(sqlite3.connect(filename + '.before-restore')) as keep:
-                old.backup(keep)
-        for leftover in (filename + '-wal', filename + '-shm'):
-            if os.path.exists(leftover):
-                os.remove(leftover)
-        os.replace(fresh, filename)
-        count = 0
-        for name in names:
-            parts = name.split('/')
-            if parts[0] != 'uploads' or name.endswith('/') or any(x in ('', '.', '..') or '\\' in x or ':' in x for x in parts):
-                continue
-            target = os.path.join(data_dir, *parts)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with z.open(name) as src, open(target, 'wb') as dst:
-                shutil.copyfileobj(src, dst)
-            count += 1
-    return count

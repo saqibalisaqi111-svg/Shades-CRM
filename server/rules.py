@@ -30,8 +30,6 @@ IMPL_JOB = {'costingPending', 'costingDoneAt', 'costingById', 'recostAt', 'first
             'deliveryDate', 'fabDays', 'paintDays', 'fabDoneAt', 'paintDoneAt',
             'deliveredAt', 'deliveredManual', 'installedAt', 'startOn', 'drawings', 'materialOrderedAt'} | STATUS_UPDATE_FIELDS
 IMPL_CLOSED_JOB = {'deliveryDate', 'startOn', 'deliveredAt', 'deliveredManual', 'implRemarks', 'statusLog'}
-ACCOUNTS_JOB = {'tally', 'tallyCogs', 'tallyCogsById', 'tallyCogsAt', 'closed', 'status', 'statusManual',
-                'closedAt', 'closedById', 'statusLog'}
 ACCOUNTS_STAGE = {'receivedAmt', 'receivedDate', 'tallyMiss', 'cashbookId', 'cashbookName', 'receivedByName'} | STAMPS
 VARIANCE_COST_FIELDS = {'varianceBooked', 'varianceAt', 'varianceById'}
 
@@ -290,6 +288,8 @@ def check_job(store, role, job_id, old, new):
         allowed |= (IMPL_CLOSED_JOB if old.get('closed') else (IMPL_JOB - {'costingPending', 'costingDoneAt', 'costingById', 'recostAt', 'firstCostedAt', 'costRevs'}))
     if has_opt(store, role, 'tally'):
         allowed |= {'tally', 'tallyCogs', 'tallyCogsById', 'tallyCogsAt'}
+    if has_opt(store, role, 'variance'):
+        allowed |= {'statusLog'}
     if has_opt(store, role, 'receipt'):
         allowed |= {'tally', 'closed', 'status', 'statusManual', 'closedAt', 'closedById', 'statusLog'}
     if not allowed or diff - allowed:

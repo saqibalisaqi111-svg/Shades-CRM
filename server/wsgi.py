@@ -43,7 +43,8 @@ class _WSGIHandler(crm_server.Handler):
         except ValueError:
             length = 0
         raw_input = environ.get('wsgi.input')
-        body = raw_input.read(min(max(length, 0), crm_server.MAX_BODY + 1)) if raw_input and length > 0 else b''
+        max_len = crm_server.MAX_UPLOAD_BODY if path == '/api/upload' else crm_server.MAX_BODY
+        body = raw_input.read(min(max(length, 0), max_len + 1)) if raw_input and length > 0 else b''
         self.rfile = io.BytesIO(body)
         self.wfile = io.BytesIO()
         self._status_code = 200

@@ -1,7 +1,14 @@
 /* Connects the Shades Oman CRM screens to this server via window.claude & window.crmFiles. */
 (() => {
   const cache = new Map(), subs = [];
-  let rev = 0, role, salesSeesCost = null, loaded = false, running = null, again = false, offline = false, me = null;
+  let rev = 0, role, prevSeeCost = null, loaded = false, running = null, again = false, offline = false, me = null;
+  const roleCanSeeCost = (r, s) => {
+    if (!r) return false;
+    if (r === 'admin') return true;
+    const ro = s && s.roleOptions;
+    if (ro && typeof ro === 'object' && Array.isArray(ro[r])) return ro[r].includes('seeCost');
+    return r === 'sales' ? !!(s && s.salesSeesCost) : true;
+  };
 
   async function api(url, body) {
     const res = await fetch(url, body ? {method: 'POST', credentials: 'same-origin',
@@ -27,14 +34,14 @@
   async function pull() {
     let data = await api('/api/sync?since=' + rev);
     const se = data.docs.find(d => d.p === 'meta/settings');
-    const nextSee = se ? !!(se.d && se.d.salesSeesCost) : salesSeesCost;
-    if (loaded && (data.rev < rev || data.role !== role || (data.role === 'sales' && !!se && nextSee !== salesSeesCost))) {
+    const nextSee = se ? roleCanSeeCost(data.role, se.d) : prevSeeCost;
+    if (loaded && (data.rev < rev || data.role !== role || (data.role !== 'admin' && !!se && nextSee !== prevSeeCost))) {
       rev = 0; cache.clear(); data = await api('/api/sync?since=0'); loaded = false;
     }
     role = data.role;
     const fs = data.docs.find(d => d.p === 'meta/settings');
-    if (fs) salesSeesCost = !!(fs.d && fs.d.salesSeesCost);
-    else if (!loaded) salesSeesCost = !!(cache.get('meta/settings') && cache.get('meta/settings').salesSeesCost);
+    if (fs) prevSeeCost = roleCanSeeCost(role, fs.d);
+    else if (!loaded) prevSeeCost = roleCanSeeCost(role, cache.get('meta/settings'));
     const touched = new Set();
     for (const d of data.docs) {
       if (d.d === null) cache.delete(d.p); else cache.set(d.p, d.d);
@@ -105,13 +112,12 @@
     const html = (who.role === 'admin' ? '<a href="/users">Users</a>' : '') + '<a href="/account">Password</a><a href="/signout" id="signout">Sign out</a>';
     let box = document.getElementById('hosted-links');
     if (!box) {
-      const topbarUser = document.getElementById('topbar-user'), header = document.querySelector('header');
-      if (!topbarUser && !header) return;
+      const header = document.querySelector('header');
+      if (!header) return;
       box = document.createElement('div');
       box.id = 'hosted-links';
       box.style.cssText = 'display:flex;gap:10px;align-items:center;font-size:12px;order:2';
-      if (topbarUser) topbarUser.appendChild(box);
-      else { const brand = header.querySelector('.brand'); if (brand) brand.after(box); else header.appendChild(box); }
+      const brand = header.querySelector('.brand'); if (brand) brand.after(box); else header.appendChild(box);
     }
     box.innerHTML = html;
     box.querySelector('#signout').addEventListener('click', async e => {
