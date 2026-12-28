@@ -660,7 +660,7 @@ function drawChrome(){
   setHtml($('#nav'),lastNavHtml,navHtml,v=>lastNavHtml=v);
 
   const ctas=[];
-  if(['home','sales','jobs'].includes(view)&&can('sale'))ctas.push('<button type="button" class="small gold" data-act="goNewSale">+ New Sale</button>');
+  if(['sales','jobs'].includes(view)&&can('sale'))ctas.push('<button type="button" class="small gold" data-act="goNewSale">+ New Sale</button>');
   else if(view==='commercial'&&can('sale'))ctas.push('<button type="button" class="small gold" data-act="newCatSale" data-cat="Commercial Projects">+ New Commercial Project</button>');
   else if(view==='events'&&can('sale'))ctas.push('<button type="button" class="small gold" data-act="newCatSale" data-cat="Events">+ New Event</button>');
   else if(view==='requests'&&can('request'))ctas.push('<button type="button" class="small" data-act="goNewReq">+ Payment Request</button>');
