@@ -207,7 +207,7 @@ const saleStageRow=(name,gate,s)=>{s=s||{};return `<tr data-row data-id="${esc(s
 let saleItems=[],salePresetCat='',saleDescManual=false,saleAmtManual=false;
 const supplierNames=()=>[...new Set(list('suppliers').map(s=>String(s.name||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 const catItem=it=>{const n=String(it.itemName||'').trim().toLowerCase();return n?(catalogProduct(it.product)?.items||[]).find(x=>String(x.name).toLowerCase()===n):null};
-const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0],sm=saleCatMap(),fb=saleCats()[0]?.key||'inhouse';return {product:p.name,category:sm[p.cat]?p.cat:fb,itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',amount:'',note:''}};
+const makeDefaultItem=prod=>{const p=catalogProduct(prod)||catalog()[0],sm=saleCatMap(),fb=saleCats()[0]?.key||'inhouse';return {product:p.name,category:sm[p.cat]?p.cat:fb,itemName:'',variation:'',customSpec:'',narration:'',supplier:'',newSupplier:false,qty:1,rate:'',discount:'',amount:'',note:''}};
 function unpackItem(it){
   const sm=saleCatMap();
   return {
@@ -216,12 +216,12 @@ function unpackItem(it){
     category:sm[it.category]?it.category:lineCat(it),
     itemName:it.itemName||'',variation:it.variation||'',customSpec:it.customSpec||'',
     narration:it.narration||'',supplier:it.supplier||'',newSupplier:false,
-    qty:it.qty??1,rate:it.rate??'',amount:it.amount??'',note:it.note||''
+    qty:it.qty??1,rate:it.rate??'',discount:it.discount??'',amount:it.amount??'',note:it.note||''
   };
 }
 function packItem(it){
-  const qty=dec(it.qty)??1,rate=dec(it.rate),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?r3(qty*rate):0),sm=saleCatMap(),cat=sm[it.category]?it.category:(saleCats()[0]?.key||'inhouse'),sup=String(it.supplier||'').trim();
-  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(saleCatNeedsSup(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3(amount/qty):0),amount,note:String(it.note||'').trim()};
+  const qty=dec(it.qty)??1,rate=dec(it.rate),disc=Math.max(0,dec(it.discount)||0),amt=dec(it.amount),amount=amt!==null?r3(amt):(rate!==null?Math.max(0,r3(qty*rate-disc)):0),sm=saleCatMap(),cat=sm[it.category]?it.category:(saleCats()[0]?.key||'inhouse'),sup=String(it.supplier||'').trim();
+  return {...(it.lid?{lid:it.lid}:{}),product:it.product,category:cat,itemName:String(it.itemName||'').trim(),variation:it.variation||'',customSpec:String(it.customSpec||'').trim(),narration:String(it.narration||'').trim(),...(saleCatNeedsSup(cat)&&sup?{supplier:sup}:{}),qty,rate:rate??(qty?r3((amount+disc)/qty):0),discount:r3(disc),amount,note:String(it.note||'').trim()};
 }
 function renderSaleItemCard(it,idx){
   const p=catalogProduct(it.product),ci=catItem(it),sizes=ci?.sizes||[],needSup=saleCatNeedsSup(it.category),sm=saleCatMap();
@@ -238,15 +238,24 @@ function renderSaleItemCard(it,idx){
     ${sizes.length?`<div class="vchips" role="group" aria-label="${esc(ci.name)} options">${sizes.map(v=>`<button type="button" class="vchip ${it.variation===v?'on':''}" data-act="pickVar" data-idx="${idx}" data-var="${esc(v)}">${esc(v)}</button>`).join('')}</div>`:''}
     <div class="grid">
     <label style="grid-column:1/-1">Line narration<input data-item-field="narration" data-idx="${idx}" value="${esc(it.narration||'')}" placeholder="Detailed narration for this sales line (size, color, fabric GSM, site location, terms…)"></label>
-    <label>Details / spec<input data-item-field="customSpec" data-idx="${idx}" value="${esc(it.customSpec||'')}" placeholder="Optional dimensions / spec"></label>
     <label>Qty<input data-item-field="qty" data-idx="${idx}" inputmode="decimal" value="${esc(it.qty??1)}"></label>
     <label>Unit rate incl. VAT (${CUR()})<input data-item-field="rate" data-idx="${idx}" inputmode="decimal" value="${esc(it.rate??'')}" placeholder="0"></label>
+    <label>Discount (${CUR()})<input data-item-field="discount" data-idx="${idx}" inputmode="decimal" value="${esc(it.discount??'')}" placeholder="0"></label>
     <label>Amount incl. VAT (${CUR()})<input data-item-field="amount" data-idx="${idx}" inputmode="decimal" value="${esc(it.amount??'')}" placeholder="Auto"></label>
     <label>Note<input data-item-field="note" data-idx="${idx}" value="${esc(it.note||'')}" placeholder="Optional internal note"></label></div></div>`;
 }
-function saleItemsTotals(){const tot=r3(sum(saleItems,it=>{const a=dec(it.amount);return a!==null?a:r3((dec(it.qty)||0)*(dec(it.rate)||0))}));return {tot}}
+function saleItemsTotals(){
+  let gross=0,disc=0,tot=0;
+  for(const it of saleItems){
+    const q=dec(it.qty)||0,r=dec(it.rate),d=Math.max(0,dec(it.discount)||0),a=dec(it.amount);
+    const lineTot=a!==null?r3(a):Math.max(0,r3(q*(r||0)-d));
+    const lineGross=r!==null?r3(q*r):r3(lineTot+d);
+    gross=r3(gross+lineGross);disc=r3(disc+d);tot=r3(tot+lineTot);
+  }
+  return {gross,disc,tot};
+}
 const saleItemsScope=()=>saleItems.map(packItem).map(p=>[p.itemName||p.product,p.variation,p.narration||p.customSpec].filter(Boolean).join(' · ')+(p.qty&&p.qty!==1?' × '+p.qty:'')).filter(Boolean).join(', ');
-function renderItemsSummaryHtml(){const t=saleItemsTotals(),net=r3(t.tot/vatFactor());return `<div><b>${saleItems.length} sales line${saleItems.length===1?'':'s'}</b> · Total incl. VAT: <b>${f(t.tot)} ${CUR()}</b> · Net Sales (ex ${vatRatePct()}% VAT): <b>${f(net)} ${CUR()}</b></div><button type="button" class="small ghost" data-act="syncFromItems">Sync scope &amp; sale total</button>`}
+function renderItemsSummaryHtml(){const t=saleItemsTotals(),net=r3(t.tot/vatFactor());return `<div><b>${saleItems.length} sales line${saleItems.length===1?'':'s'}</b>${t.disc>0?` · Subtotal: <b>${f(t.gross)} ${CUR()}</b> · Discount: <b class="neg">−${f(t.disc)} ${CUR()}</b>`:''} · Total incl. VAT: <b>${f(t.tot)} ${CUR()}</b> · Net Sales (ex ${vatRatePct()}% VAT): <b>${f(net)} ${CUR()}</b></div><button type="button" class="small ghost" data-act="syncFromItems">Sync scope &amp; sale total</button>`}
 const saleVatHint=sale=>{const x=dec(sale)||0;if(x<=0)return '';const net=r3(x/vatFactor());return `Net Sales: ${f(net)} ${CUR()} (VAT ${f(r3(x-net))} ${CUR()} @ ${vatRatePct()}%)`};
 
 const EMPTY_ITEMS='<p class="note" style="margin:4px 0 8px">No sales lines yet. Click <b>+ Add Sales Line</b> or pick a product button above to add lines with narration.</p>';
@@ -478,8 +487,10 @@ function vJob(id){
   const P={status:'',recon:'',sales:'',drawings:'',cost:'',extra:'',receipts:'',pay:'',log:''};
 
   if(j.items&&j.items.length){
-    P.sales+=`<h2>Booked sales lines (${j.items.length})</h2>`+tbl(['Product','Category','Item &amp; Variation','Line Narration','Supplier',['Qty','n'],[`Rate (${CUR()})`,'n'],[`Amount (${CUR()})`,'n']],
-      j.items.map(unpackItem).map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(esc(saleCatLabel(it.category)),it.category==='inhouse'?'gold':saleCatNeedsSup(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(saleCatNeedsSup(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join(''),'data-nosort');
+    const sIts=j.items.map(unpackItem),totDisc=r3(sum(sIts,x=>num(x.discount))),totAmt=r3(sum(sIts,x=>num(x.amount)));
+    P.sales+=`<h2>Booked sales lines (${j.items.length})</h2>`+tbl(['Product','Category','Item &amp; Variation','Line Narration','Supplier',['Qty','n'],[`Rate (${CUR()})`,'n'],[`Discount (${CUR()})`,'n'],[`Amount (${CUR()})`,'n']],
+      sIts.map(it=>`<tr><td><b>${esc(it.product)}</b></td><td>${it.category?chip(esc(saleCatLabel(it.category)),it.category==='inhouse'?'gold':saleCatNeedsSup(it.category)?'blue':''):chip('Not set','amber')}</td><td>${esc(it.itemName||'—')}${it.variation?` ${chip(esc(it.variation),'gold')}`:''}${it.customSpec?`<div class="by">${esc(it.customSpec)}</div>`:''}</td><td>${esc(it.narration||it.note||'—')}</td><td>${esc(saleCatNeedsSup(it.category)&&it.supplier||'—')}</td><td class="n">${f(it.qty)}</td><td class="n">${it.rate?f(it.rate):'—'}</td><td class="n">${num(it.discount)>0?`<span class="neg">−${f(it.discount)}</span>`:'—'}</td><td class="n">${it.amount?f(it.amount):'—'}</td></tr>`).join('')
+      +(sIts.length?`<tr class="tot"><td colspan="7">Total (${sIts.length}) · ${CUR()}</td><td class="n">${totDisc>0?`<span class="neg">−${f(totDisc)}</span>`:'—'}</td><td class="n">${f(totAmt)}</td></tr>`:''),'data-nosort');
   }else{
     P.sales+='<p class="note">No itemized sales lines booked yet. Use <b>Edit sale</b> above to add itemized lines with narration.</p>';
   }

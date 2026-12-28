@@ -158,7 +158,7 @@ def validate_job(new, store=None):
             for k in ('itemName', 'supplier', 'variation', 'customSpec', 'narration', 'note'):
                 if item.get(k) is not None and not isinstance(item.get(k), str):
                     return f'Sales line {k} must be text'
-            for k in ('qty', 'rate', 'amount'):
+            for k in ('qty', 'rate', 'discount', 'amount'):
                 if item.get(k) not in (None, '') and not is_nonneg(item.get(k)):
                     return f'Sales line {k} must be a number, 0 or more'
     return validate_drawings(new.get('drawings'))

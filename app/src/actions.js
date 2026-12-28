@@ -149,6 +149,12 @@ async function saveSale(F1){
   if(noCat>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Choose a sale category for line #${noCat+1}`)}
   const noSup=saleItems.findIndex(it=>it.newSupplier&&!String(it.supplier||'').trim());
   if(noSup>=0){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Type the new supplier name for line #${noSup+1}`)}
+  for(let i=0;i<saleItems.length;i++){
+    const it=saleItems[i],dRaw=String(it.discount??'').trim(),d=dec(dRaw);
+    if(dRaw!==''&&(d===null||d<0)){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Discount on line #${i+1} cannot be negative`)}
+    const r=dec(it.rate),q=dec(it.qty)??1;
+    if(r!==null&&d>r3(q*r)+0.0005){ACT.tab(F1.querySelector('.form-tab[data-tab="sf-products"]'));return toast(`Discount on line #${i+1} cannot exceed line subtotal`)}
+  }
   if(!collectDrawings(F1))return;
   const known=new Map(supplierNames().map(n=>[n.toLowerCase(),n]));
   for(const it of packedItems)if(it.supplier){const k=it.supplier.toLowerCase();
@@ -997,7 +1003,7 @@ document.addEventListener('input',e=>{
       if(ci!==before){if(ci&&saleCatMap()[ci.cat])it.category=ci.cat;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}if(!(ci?.sizes||[]).includes(it.variation))it.variation='';
         const pos=t.selectionStart;refreshItemsDom(F1);const ni=F1.querySelector(`[data-item-field="itemName"][data-idx="${idx}"]`);if(ni){ni.focus();try{ni.setSelectionRange(pos,pos)}catch(e){}}}
       syncSaleFromItems(false)}return}
-    if(t.dataset.itemField){const idx=Number(t.dataset.idx),fld=t.dataset.itemField,it=saleItems[idx];if(it){it[fld]=t.value;if(fld==='qty'||fld==='rate'){const q=dec(it.qty)??0,r=dec(it.rate);if(r!==null){it.amount=String(r3(q*r));const aInp=F1.querySelector(`[data-item-field="amount"][data-idx="${idx}"]`);if(aInp)aInp.value=it.amount}}syncSaleFromItems(false)}return}
+    if(t.dataset.itemField){const idx=Number(t.dataset.idx),fld=t.dataset.itemField,it=saleItems[idx];if(it){it[fld]=t.value;if(fld==='qty'||fld==='rate'||fld==='discount'){const q=dec(it.qty)??0,r=dec(it.rate),d=Math.max(0,dec(it.discount)||0);if(r!==null){it.amount=String(Math.max(0,r3(q*r-d)));const aInp=F1.querySelector(`[data-item-field="amount"][data-idx="${idx}"]`);if(aInp)aInp.value=it.amount}}syncSaleFromItems(false)}return}
     if(t.name==='desc')saleDescManual=true;if(t.name==='sale')saleAmtManual=true;
     updateSaleMath(F1);
   }
@@ -1011,7 +1017,7 @@ document.addEventListener('change',async e=>{
   if(t.id==='mcat'){mCat=t.value;filterMatRows();return}
   if(t.id==='viewas'){viewAs=t.value;t.blur();done()}
   else if(t.id==='pcashbook'||((t.closest('#rcf')||t.closest('#dpf'))&&t.name==='cashbookId')){const cb=S.cashbooks[t.value],inp=t.id==='pcashbook'?$('#ppaidby'):t.closest('form')?.querySelector(t.closest('#rcf')?'[name=receivedByName]':'[name=paidByName]');if(inp&&cb?.holder&&(!inp.dataset.custom||inp.dataset.auto==='1'||!inp.value.trim())){inp.value=cb.holder;inp.dataset.auto='1';delete inp.dataset.custom}if(t.id==='pcashbook'){draft.pcashbook=t.value;if(inp)draft.ppaidby=inp.value}}
-  else if(d.itemProd!==undefined){const idx=Number(d.itemProd),F1=t.closest('form');if(F1)F1.dataset.dirty='1';const it=saleItems[idx];if(it){const nx=makeDefaultItem(t.value);saleItems[idx]={...nx,qty:it.qty,rate:it.rate,amount:it.amount,narration:it.narration,note:it.note,customSpec:it.customSpec};refreshItemsDom(F1)}}
+  else if(d.itemProd!==undefined){const idx=Number(d.itemProd),F1=t.closest('form');if(F1)F1.dataset.dirty='1';const it=saleItems[idx];if(it){const nx=makeDefaultItem(t.value);saleItems[idx]={...nx,qty:it.qty,rate:it.rate,discount:it.discount,amount:it.amount,narration:it.narration,note:it.note,customSpec:it.customSpec};refreshItemsDom(F1)}}
   else if(d.itemCat!==undefined){const idx=Number(d.itemCat),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.category=t.value;if(!saleCatNeedsSup(it.category)){it.supplier='';it.newSupplier=false}refreshItemsDom(F1)}}
   else if(d.itemSup!==undefined){const idx=Number(d.itemSup),F1=t.closest('form'),it=saleItems[idx];if(F1)F1.dataset.dirty='1';if(it){it.newSupplier=t.value==='__new';it.supplier=it.newSupplier?'':t.value;refreshItemsDom(F1);if(it.newSupplier)F1.querySelector(`[data-item-field="supplier"][data-idx="${idx}"]`)?.focus()}}
   else if(d.filter){if(d.filter==='period'){const k=t.value;F.period=k;F.from=k==='month'?today().slice(0,8)+'01':k==='30'?addDays(today(),-30):'';F.to=k==='all'?'':k==='custom'?F.to:today()}else{F[d.filter]=t.value;if(d.filter==='from'||d.filter==='to')F.period='custom'}if(['period','from','to'].includes(d.filter))recPage=0;done()}

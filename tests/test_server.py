@@ -524,6 +524,21 @@ class TestShadesOmanCRM(unittest.TestCase):
             'amount': 50, 'date': '2026-12-28', 'status': 'approved', 'postedByRole': 'admin',
         })[0], 403)
 
+        # Sales line discount validation (positive allowed, negative rejected)
+        st_disc_ok, res_disc = self.sales.write('set', 'jobs/SO-2002', {
+            'job': 'SO-2002', 'cust': 'Al Khoud Villa', 'desc': 'Pergola with discount', 'sale': 900,
+            'saleChannel': 'standard', 'jobCategory': 'Residential',
+            'items': [{'product': 'Pergolas & Gazebos', 'category': 'inhouse', 'qty': 2, 'rate': 500, 'discount': 100, 'amount': 900}],
+            'bookedAt': '2026-12-28T13:00:00Z', 'status': 'In progress', 'statusManual': True,
+        })
+        self.assertEqual(st_disc_ok, 200, res_disc)
+        self.assertEqual(self.sales.write('set', 'jobs/SO-2003', {
+            'job': 'SO-2003', 'cust': 'Bad Discount', 'desc': 'Negative discount', 'sale': 500,
+            'saleChannel': 'standard', 'jobCategory': 'Residential',
+            'items': [{'product': 'Pergolas & Gazebos', 'category': 'inhouse', 'qty': 1, 'rate': 400, 'discount': -50, 'amount': 450}],
+            'bookedAt': '2026-12-28T13:05:00Z', 'status': 'In progress', 'statusManual': True,
+        })[0], 403)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
