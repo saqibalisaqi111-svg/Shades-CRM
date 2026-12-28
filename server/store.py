@@ -66,6 +66,10 @@ class Store:
         self.db = sqlite3.connect(filename, check_same_thread=False, isolation_level=None)
         self.db.executescript('''
             PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY;
+            PRAGMA cache_size=-16000;
+            PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS docs(path TEXT PRIMARY KEY, coll TEXT, id TEXT, data TEXT, deleted INT, rev INT);
             CREATE INDEX IF NOT EXISTS docs_rev ON docs(rev);
             CREATE INDEX IF NOT EXISTS docs_coll ON docs(coll);
@@ -76,7 +80,6 @@ class Store:
                 before TEXT, after TEXT);
         ''')
         self.leases = {}
-        self._bulk = False
         self._load_cache()
 
     def _data_version_now(self):
@@ -132,6 +135,11 @@ class Store:
             self._rev = 0
             self._by_job = {'costs': {}, 'stages': {}}
             self._paid_by_cost = {}
+            self._paid_by_req_cost = {}
+            self._reqs_by_cost = {}
+            self._jobs_ci = {}
+            self._pending_by_job = {}
+            self._pending_by_stage = {}
             for path, coll, doc_id, raw, gone, rev in self.db.execute(
                     'SELECT path,coll,id,data,deleted,rev FROM docs ORDER BY rev ASC').fetchall():
                 doc = None if gone else _parse(path, raw)
@@ -148,32 +156,103 @@ class Store:
     def _index_remove(self, coll, doc_id, old):
         if old is None:
             return
-        if coll in ('costs', 'stages'):
+        if coll == 'jobs':
+            for raw in (doc_id, old.get('job')):
+                k = str(raw or '').strip().lower()
+                if k and k in self._jobs_ci:
+                    s = self._jobs_ci[k]
+                    s.discard(doc_id)
+                    if not s:
+                        del self._jobs_ci[k]
+        elif coll in ('costs', 'stages'):
             jid = _key(old.get('job'))
             if jid in self._by_job[coll]:
                 self._by_job[coll][jid].pop(doc_id, None)
         elif coll == 'payments':
+            amt = _num(old.get('amount'))
             cid = _key(old.get('costId'))
             if cid:
-                val = self._paid_by_cost.get(cid, 0.0) - _num(old.get('amount'))
-                if val <= 1e-9:
+                val = round(self._paid_by_cost.get(cid, 0.0) - amt, 6)
+                if abs(val) <= 1e-9:
                     self._paid_by_cost.pop(cid, None)
                 else:
                     self._paid_by_cost[cid] = val
+                rid = _key(old.get('requestId'))
+                if rid:
+                    rk = (str(rid), str(cid))
+                    rval = round(self._paid_by_req_cost.get(rk, 0.0) - amt, 6)
+                    if abs(rval) <= 1e-9:
+                        self._paid_by_req_cost.pop(rk, None)
+                    else:
+                        self._paid_by_req_cost[rk] = rval
+        elif coll == 'requests':
+            lines = old.get('lines')
+            if isinstance(lines, list):
+                for line in lines:
+                    if isinstance(line, dict) and not line.get('cancelled'):
+                        cid = _key(line.get('costId'))
+                        if cid and str(cid) in self._reqs_by_cost:
+                            m = self._reqs_by_cost[str(cid)]
+                            m.pop(doc_id, None)
+                            if not m:
+                                del self._reqs_by_cost[str(cid)]
+        elif coll == 'receipts' and old.get('status') == 'pending':
+            jid = _key(old.get('job'))
+            if jid and jid in self._pending_by_job:
+                m = self._pending_by_job[jid]
+                m.pop(doc_id, None)
+                if not m:
+                    del self._pending_by_job[jid]
+            sid = _key(old.get('stageId'))
+            if sid and sid in self._pending_by_stage:
+                m = self._pending_by_stage[sid]
+                m.pop(doc_id, None)
+                if not m:
+                    del self._pending_by_stage[sid]
 
     def _index_add(self, coll, doc_id, doc):
         if doc is None:
             return
-        if coll in ('costs', 'stages'):
+        if coll == 'jobs':
+            for raw in (doc_id, doc.get('job')):
+                k = str(raw or '').strip().lower()
+                if k:
+                    self._jobs_ci.setdefault(k, set()).add(doc_id)
+        elif coll in ('costs', 'stages'):
             jid = _key(doc.get('job'))
             if jid:
                 self._by_job[coll].setdefault(jid, {})[doc_id] = doc
         elif coll == 'payments':
+            amt = _num(doc.get('amount'))
             cid = _key(doc.get('costId'))
             if cid:
-                self._paid_by_cost[cid] = self._paid_by_cost.get(cid, 0.0) + _num(doc.get('amount'))
+                self._paid_by_cost[cid] = round(self._paid_by_cost.get(cid, 0.0) + amt, 6)
+                rid = _key(doc.get('requestId'))
+                if rid:
+                    rk = (str(rid), str(cid))
+                    self._paid_by_req_cost[rk] = round(self._paid_by_req_cost.get(rk, 0.0) + amt, 6)
+        elif coll == 'requests':
+            lines = doc.get('lines')
+            if isinstance(lines, list):
+                for line in lines:
+                    if isinstance(line, dict) and not line.get('cancelled'):
+                        cid = _key(line.get('costId'))
+                        if cid:
+                            self._reqs_by_cost.setdefault(str(cid), {})[doc_id] = doc
+        elif coll == 'receipts' and doc.get('status') == 'pending':
+            jid = _key(doc.get('job'))
+            if jid:
+                self._pending_by_job.setdefault(jid, {})[doc_id] = doc
+            sid = _key(doc.get('stageId'))
+            if sid:
+                self._pending_by_stage.setdefault(sid, {})[doc_id] = _num(doc.get('amount'))
 
     # ---------- documents & indexes ----------
+    def peek(self, path):
+        """Zero-copy read-only lookup. Callers must NOT mutate the returned dict."""
+        with self.lock:
+            return self._docs.get(path)
+
     def get(self, path):
         with self.lock:
             doc = self._docs.get(path)
@@ -191,23 +270,55 @@ class Store:
         with self.lock:
             return self._paid_by_cost.get(cost_id, 0.0)
 
+    def paid_on_req_line(self, request_id, cost_id):
+        with self.lock:
+            return self._paid_by_req_cost.get((str(request_id), str(cost_id)), 0.0)
+
+    def open_requested_on(self, cost_id, exclude_req=None):
+        """O(requests referencing cost_id) open requested amount capped by unpaid cost balance."""
+        cid = str(cost_id)
+        with self.lock:
+            cost = self._docs.get(f'costs/{cid}')
+            if not cost:
+                return 0.0
+            unpaid = max(0.0, _num(cost.get('total')) - self._paid_by_cost.get(cid, 0.0) - _num(cost.get('varianceBooked')))
+            reqs = self._reqs_by_cost.get(cid)
+            if not reqs:
+                return 0.0
+            total = 0.0
+            for req_id, req in reqs.items():
+                if exclude_req is not None and req_id == exclude_req:
+                    continue
+                for line in req.get('lines') or ():
+                    if isinstance(line, dict) and not line.get('cancelled') and str(line.get('costId')) == cid:
+                        own = max(0.0, _num(line.get('amount')) - self._paid_by_req_cost.get((str(req_id), cid), 0.0))
+                        total += min(own, unpaid)
+            return round(total, 6)
+
+    def pending_receipts_for_job(self, job_id):
+        with self.lock:
+            return list(self._pending_by_job.get(job_id, {}).values())
+
+    def pending_sum_for_stage(self, stage_id, exclude_id=None):
+        with self.lock:
+            m = self._pending_by_stage.get(stage_id)
+            if not m:
+                return 0.0
+            return round(sum(amt for rid, amt in m.items() if rid != exclude_id), 6)
+
     def job_exists_ci(self, job_id, exclude_id=None):
-        """Case-insensitive duplicate Sales / Job number check."""
+        """O(1) case-insensitive duplicate Sales / Job number check."""
         target = str(job_id or '').strip().lower()
         if not target:
             return False
         excl = str(exclude_id or '').strip().lower()
         with self.lock:
-            for doc_id, doc in self._by_coll['jobs'].items():
-                did = str(doc_id).strip().lower()
-                if excl and did == excl:
-                    continue
-                if did == target:
-                    return True
-                jfield = str((doc or {}).get('job') or '').strip().lower()
-                if jfield and jfield == target:
-                    return True
-        return False
+            hits = self._jobs_ci.get(target)
+            if not hits:
+                return False
+            if not excl:
+                return True
+            return any(str(doc_id).strip().lower() != excl for doc_id in hits)
 
     def rev(self):
         with self.lock:
@@ -415,22 +526,18 @@ class Store:
             raise ValueError('Not a Shades Oman CRM backup file')
         count = 0
         with self.transaction():
-            self._bulk = True
-            try:
-                if replace:
-                    for coll in COLLECTIONS:
-                        if coll not in ('roles', 'members'):
-                            for doc_id in list(self._by_coll[coll]):
-                                self.write(user_id, 'delete', f'{coll}/{doc_id}', None)
-                for coll, docs in groups.items():
-                    if coll not in COLLECTIONS or coll in ('roles', 'members') or not isinstance(docs, dict):
-                        continue
-                    for doc_id, doc in docs.items():
-                        if ID_RE.match(doc_id) and isinstance(doc, dict):
-                            self.write(user_id, 'set', f'{coll}/{doc_id}', doc)
-                            count += 1
-            finally:
-                self._bulk = False
+            if replace:
+                for coll in COLLECTIONS:
+                    if coll not in ('roles', 'members'):
+                        for doc_id in list(self._by_coll[coll]):
+                            self.write(user_id, 'delete', f'{coll}/{doc_id}', None)
+            for coll, docs in groups.items():
+                if coll not in COLLECTIONS or coll in ('roles', 'members') or not isinstance(docs, dict):
+                    continue
+                for doc_id, doc in docs.items():
+                    if ID_RE.match(doc_id) and isinstance(doc, dict):
+                        self.write(user_id, 'set', f'{coll}/{doc_id}', doc)
+                        count += 1
         return count
 
     def mirror_uploads(self, target):

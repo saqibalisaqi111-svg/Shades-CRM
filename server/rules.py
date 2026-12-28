@@ -116,8 +116,13 @@ def validate_drawings(drawings):
     return None
 
 
+def _peek(store, path):
+    fn = getattr(store, 'peek', None)
+    return fn(path) if fn else store.get(path)
+
+
 def valid_sale_channels(store):
-    settings = (store.get('meta/settings') or {}) if store else {}
+    settings = (_peek(store, 'meta/settings') or {}) if store else {}
     sc = settings.get('saleChannels')
     if isinstance(sc, list) and sc:
         keys = {c['key'] for c in sc if isinstance(c, dict) and isinstance(c.get('key'), str) and c['key'].strip()}
@@ -127,7 +132,7 @@ def valid_sale_channels(store):
 
 
 def valid_sale_cats(store):
-    settings = (store.get('meta/settings') or {}) if store else {}
+    settings = (_peek(store, 'meta/settings') or {}) if store else {}
     sc = settings.get('saleCategories')
     if isinstance(sc, list) and sc:
         keys = {c['key'] for c in sc if isinstance(c, dict) and isinstance(c.get('key'), str) and c['key'].strip()}
@@ -185,15 +190,11 @@ def cost_element(cost):
 
 
 def pending_receipts_for_job(store, job_id):
-    return [r for r in store.collection('receipts').values() if r.get('job') == job_id and r.get('status') == 'pending']
+    return store.pending_receipts_for_job(job_id)
 
 
 def pending_receipt_sum_for_stage(store, stage_id, exclude_id=None):
-    return sum(
-        num(r.get('amount'))
-        for rid, r in store.collection('receipts').items()
-        if rid != exclude_id and r.get('stageId') == stage_id and r.get('status') == 'pending'
-    )
+    return store.pending_sum_for_stage(stage_id, exclude_id=exclude_id)
 
 
 def check_receipt_hygiene(store, coll, doc_id, old, new):
@@ -202,19 +203,97 @@ def check_receipt_hygiene(store, coll, doc_id, old, new):
             return 'Approve or reject pending receipts before closing this job'
         if new.get('jobStatus') == 'Completed' and not new.get('closed') and new.get('jobStatus') != (old or {}).get('jobStatus'):
             return 'Use Close Job after installation and receipts to mark a job Completed'
-    if coll == 'receipts' and new is not None:
+        if old is not None and doc_id != 'GEN' and new.get('sale') != old.get('sale'):
+            recv = sum(num(s.get('receivedAmt')) for s in store.by_job('stages', doc_id).values())
+            if num(new.get('sale')) < recv - EPS:
+                return 'Sale amount cannot be less than what was already received'
+    elif coll == 'stages':
+        pend_amt = pending_receipt_sum_for_stage(store, doc_id)
+        if new is None:
+            if num((old or {}).get('receivedAmt')) > EPS:
+                return 'This stage has a receipt'
+            if pend_amt > EPS:
+                return 'This stage has pending receipts waiting approval'
+        else:
+            amt_changed = old is None or num(new.get('amount')) != num((old or {}).get('amount'))
+            if amt_changed and num(new.get('amount')) < num(new.get('receivedAmt')) + pend_amt - EPS:
+                return 'The stage cannot be less than received plus pending receipts'
+            jid = new.get('job') or (old or {}).get('job')
+            job = _peek(store, f'jobs/{jid}') if jid and jid != 'GEN' else None
+            if job is not None:
+                job_sale = num(job.get('sale'))
+                others = [s for sid, s in store.by_job('stages', jid).items() if sid != doc_id]
+                other_recv = sum(num(s.get('receivedAmt')) for s in others)
+                if other_recv + num(new.get('receivedAmt')) > job_sale + EPS:
+                    return 'Total received cannot exceed the job sale amount'
+                if amt_changed:
+                    other_amt = sum(num(s.get('amount')) for s in others)
+                    if other_amt + num(new.get('amount')) > job_sale + EPS:
+                        return 'Payment stages cannot exceed the job sale amount'
+    elif coll == 'costs':
+        paid = store.paid_on(doc_id)
+        open_req = store.open_requested_on(doc_id)
+        if new is None:
+            if paid > EPS:
+                return 'This line has payments'
+            if open_req > EPS:
+                return 'This line has an open payment request — cancel it first'
+        elif num(new.get('total')) < paid + num(new.get('varianceBooked')) + open_req - EPS:
+            return 'Cannot go below paid, variance, and open requested amounts'
+    elif coll == 'receipts' and new is not None:
         if old is None or new.get('status') == 'approved':
-            job = store.get(f"jobs/{new.get('job')}") if new.get('job') else None
+            job = _peek(store, f"jobs/{new.get('job')}") if new.get('job') else None
             if job and job.get('closed'):
                 return 'Cannot post or approve a receipt on a closed job'
-        if old is None and new.get('stageId'):
-            stage = store.get(f"stages/{new.get('stageId')}")
-            if stage:
-                open_bal = max(0.0, num(stage.get('amount')) - num(stage.get('receivedAmt')))
-                pend_amt = pending_receipt_sum_for_stage(store, new.get('stageId'), exclude_id=doc_id)
-                avail = max(0.0, open_bal - pend_amt)
+        stage_id = new.get('stageId')
+        stage = _peek(store, f'stages/{stage_id}') if stage_id else None
+        if old is None and stage:
+            stage_amt = num(stage.get('amount'))
+            recv_amt = num(stage.get('receivedAmt'))
+            pend_amt = pending_receipt_sum_for_stage(store, stage_id, exclude_id=doc_id)
+            if new.get('status') == 'approved':
+                if recv_amt + pend_amt > stage_amt + EPS or num(new.get('amount')) > stage_amt - pend_amt + EPS:
+                    return 'Pending receipt(s) already posted on this stage — approve or reject them first' if pend_amt > EPS else 'More than the open stage balance'
+            else:
+                avail = max(0.0, stage_amt - recv_amt - pend_amt)
                 if num(new.get('amount')) > avail + EPS:
                     return 'Pending receipt(s) already posted on this stage — approve or reject them first' if pend_amt > EPS else 'More than the open stage balance'
+        elif old is not None and new.get('status') == 'approved' and stage:
+            stage_amt = num(stage.get('amount'))
+            recv_amt = num(stage.get('receivedAmt'))
+            other_pend = pending_receipt_sum_for_stage(store, stage_id, exclude_id=doc_id)
+            if recv_amt + other_pend > stage_amt + EPS:
+                return 'Pending receipt(s) already posted on this stage — approve or reject them first' if other_pend > EPS else 'More than the open stage balance'
+    elif coll == 'requests' and old is None and new is not None:
+        lines = new.get('lines')
+        if is_records(lines):
+            for line in lines:
+                if line.get('cancelled'):
+                    continue
+                cid = line.get('costId')
+                cost = _peek(store, f'costs/{cid}') if cid else None
+                if not cost:
+                    continue
+                amount = num(line.get('amount'))
+                unpaid = unpaid_on_cost(store, cid, cost)
+                if amount <= 0 or amount > unpaid + EPS:
+                    return 'More than is unpaid on the line'
+                if amount > unpaid - store.open_requested_on(cid) + EPS:
+                    return 'This money is already on another payment request'
+    elif coll == 'payments' and old is None and new is not None:
+        cost_id, req_id = new.get('costId'), new.get('requestId')
+        cost = _peek(store, f'costs/{cost_id}') if cost_id else None
+        req = _peek(store, f'requests/{req_id}') if req_id else None
+        if cost:
+            amount = num(new.get('amount'))
+            if amount <= 0 or amount > unpaid_on_cost(store, cost_id, cost) + EPS:
+                return 'More than is unpaid on the line'
+            req_line = next((l for l in (req.get('lines', []) if req else ())
+                             if l.get('costId') == cost_id and not l.get('cancelled')), None)
+            if req_line:
+                req_rem = max(0.0, num(req_line.get('amount')) - store.paid_on_req_line(req_id, cost_id))
+                if amount > req_rem + EPS:
+                    return 'More than remaining on this payment request line'
     return None
 
 
@@ -433,9 +512,12 @@ def check_job(store, role, job_id, old, new):
 
 def check_stage(store, role, doc_id, old, new):
     job_id = (new or old or {}).get('job')
-    job = store.get(f'jobs/{job_id}') if job_id else None
+    job = _peek(store, f'jobs/{job_id}') if job_id else None
     if not job:
         return 'Unknown job'
+    hyg = check_receipt_hygiene(store, 'stages', doc_id, old, new)
+    if hyg:
+        return hyg
     if old is not None and new is not None and (changed(old, new) <= ACCOUNTS_STAGE) and has_opt(store, role, 'receipt'):
         if num(new.get('receivedAmt')) < num(old.get('receivedAmt')) - EPS:
             return 'Only Admin can undo a receipt'
@@ -448,7 +530,7 @@ def check_stage(store, role, doc_id, old, new):
                 return 'Payment stages are locked: ask Admin'
             return None
         if new is None:
-            return 'This stage has a receipt' if num(old.get('receivedAmt')) else None
+            return None
         if old and old.get('job') != new.get('job'):
             return 'A stage cannot move to another job'
         if any(num(new.get(f)) != num((old or {}).get(f)) for f in ('receivedAmt', 'tallyMiss')) \
@@ -466,36 +548,17 @@ def check_extra(store, role, doc_id, old, new):
     if new is None or (old is not None and (old.get('costId') or changed(old, new) != {'costId'})):
         return 'The extra cost log cannot be changed'
     if old is None:
-        if not store.get(f"jobs/{new.get('job')}"):
+        if not _peek(store, f"jobs/{new.get('job')}"):
             return 'Unknown job'
         if new.get('kind') not in EXTRA_KINDS or not isinstance(new.get('desc'), str) or not new['desc'].strip():
             return 'Say what extra is needed'
         if not new.get('costId'):
             return None
-    cost = store.get(f"costs/{new.get('costId')}")
+    cost = _peek(store, f"costs/{new.get('costId')}")
     if not cost or not cost.get('extra') or cost.get('job') != new.get('job') \
             or (old is not None and cost.get('extraId') != doc_id):
         return 'Unknown extra cost line'
     return None
-
-
-def requested_not_paid(store):
-    paid, open_by_cost = {}, {}
-    for p in store.collection('payments').values():
-        key = (str(p.get('requestId')), str(p.get('costId')))
-        paid[key] = paid.get(key, 0.0) + num(p.get('amount'))
-    for request_id, request in store.collection('requests').items():
-        lines = request.get('lines')
-        for line in lines if isinstance(lines, list) else ():
-            if isinstance(line, dict) and not line.get('cancelled'):
-                cost_id = str(line.get('costId'))
-                cost = store.get(f'costs/{cost_id}')
-                if not cost:
-                    continue
-                own = max(0.0, num(line.get('amount')) - paid.get((request_id, cost_id), 0.0))
-                waiting = min(own, unpaid_on_cost(store, cost_id, cost))
-                open_by_cost[cost_id] = open_by_cost.get(cost_id, 0.0) + waiting
-    return open_by_cost
 
 
 def check_cost(store, role, doc_id, old, new):
@@ -504,14 +567,14 @@ def check_cost(store, role, doc_id, old, new):
         if diff and diff <= VARIANCE_COST_FIELDS:
             if not has_opt(store, role, 'variance'):
                 return 'Only Accounts or Admin books cost variances'
-            job = store.get(f"jobs/{old.get('job')}")
+            job = _peek(store, f"jobs/{old.get('job')}")
             if not job or not (job.get('closed') or job.get('installedAt')):
                 return 'Cost variance can only be booked on completed or closed jobs'
             old_var = num(old.get('varianceBooked'))
             new_var = num(new.get('varianceBooked'))
             if new_var < old_var - EPS:
                 return 'Only Admin can reverse a cost variance'
-            waiting = requested_not_paid(store).get(doc_id, 0.0)
+            waiting = store.open_requested_on(doc_id)
             max_var = num(old.get('total')) - store.paid_on(doc_id) - waiting
             if new_var > max_var + EPS:
                 return 'Variance cannot exceed unpaid balance without an open payment request'
@@ -530,7 +593,7 @@ def check_cost(store, role, doc_id, old, new):
         return 'Not allowed: Costing permission required'
     extra = adding_extra or bool(old and old.get('extra') and (new is None or new.get('extra') is True))
     job_id = (new or old).get('job')
-    job = store.get(f'jobs/{job_id}')
+    job = _peek(store, f'jobs/{job_id}')
     if not job:
         return 'Unknown job'
     if old and new and old.get('job') != new.get('job'):
@@ -541,12 +604,7 @@ def check_cost(store, role, doc_id, old, new):
         return 'The cost sheet is locked: use Re-cost'
     if old and new and bool(old.get('extra')) != bool(new.get('extra')):
         return 'An extra cost stays an extra cost'
-    paid = store.paid_on(doc_id)
-    if new is None:
-        return 'This line has payments' if paid > EPS else None
-    if num(new.get('total')) < paid + num((old or {}).get('varianceBooked')) - EPS:
-        return 'Cannot go below what is already paid or booked as variance'
-    return None
+    return check_receipt_hygiene(store, 'costs', doc_id, old, new)
 
 
 def check_variance(store, role, doc_id, old, new):
@@ -555,7 +613,7 @@ def check_variance(store, role, doc_id, old, new):
     if old is not None or new is None:
         return 'Only Admin can reverse a cost variance'
     job_id = new.get('job')
-    job = store.get(f'jobs/{job_id}') if job_id else None
+    job = _peek(store, f'jobs/{job_id}') if job_id else None
     if not job:
         return 'Unknown job'
     if not (job.get('closed') or job.get('installedAt')):
@@ -569,7 +627,7 @@ def check_variance(store, role, doc_id, old, new):
     total_lines = 0.0
     for line in lines:
         cid = line.get('costId')
-        cost = store.get(f'costs/{cid}') if cid else None
+        cost = _peek(store, f'costs/{cid}') if cid else None
         if not cost or cost.get('job') != job_id:
             return 'Unknown cost line for this job'
         v_amt = num(line.get('varianceAmt'))
@@ -595,16 +653,16 @@ def check_request(store, role, doc_id, old, new):
             return 'Incomplete request'
         if len({line['costId'] for line in lines}) != len(lines):
             return 'The same cost line is listed twice'
-        waiting = requested_not_paid(store)
         for line in lines:
-            cost = store.get(f"costs/{line.get('costId')}")
+            cid = line.get('costId')
+            cost = _peek(store, f'costs/{cid}')
             if not cost or cost.get('job') != line.get('job'):
                 return 'Unknown cost line'
             amount = num(line.get('amount'))
-            unpaid = unpaid_on_cost(store, line['costId'], cost)
+            unpaid = unpaid_on_cost(store, cid, cost)
             if amount <= 0 or amount > unpaid + EPS:
                 return 'More than is unpaid on the line'
-            if amount > unpaid - waiting.get(line['costId'], 0.0) + EPS:
+            if amount > unpaid - store.open_requested_on(cid) + EPS:
                 return 'This money is already on another payment request'
         return None
     if changed(old, new) - {'lines'} or not is_records(new.get('lines')) or len(new['lines']) != len(old.get('lines') or []):
@@ -620,15 +678,21 @@ def check_payment(store, role, doc_id, old, new):
         return 'Not allowed: Payment permission required'
     if old is not None or new is None:
         return 'A confirmed payment can only be reversed by Admin'
-    cost = store.get(f"costs/{new.get('costId')}")
+    cost_id, req_id = new.get('costId'), new.get('requestId')
+    cost = _peek(store, f'costs/{cost_id}')
     if not cost or cost.get('job') != new.get('job'):
         return 'Unknown cost line'
-    request = store.get(f"requests/{new.get('requestId')}")
-    if not request or not any(l.get('costId') == new.get('costId') and not l.get('cancelled') for l in request.get('lines', [])):
+    request = _peek(store, f'requests/{req_id}')
+    req_line = next((l for l in (request.get('lines', []) if request else ())
+                     if l.get('costId') == cost_id and not l.get('cancelled')), None)
+    if not req_line:
         return 'Payments are confirmed against a payment request'
     amount = num(new.get('amount'))
-    if amount <= 0 or amount > unpaid_on_cost(store, new['costId'], cost) + EPS:
+    if amount <= 0 or amount > unpaid_on_cost(store, cost_id, cost) + EPS:
         return 'More than is unpaid on the line'
+    req_rem = max(0.0, num(req_line.get('amount')) - store.paid_on_req_line(req_id, cost_id))
+    if amount > req_rem + EPS:
+        return 'More than remaining on this payment request line'
     return None
 
 
@@ -640,8 +704,8 @@ def check_receipt(store, role, doc_id, old, new):
     if new is None:
         return 'Only Admin can delete receipts'
     job_id, stage_id = new.get('job'), new.get('stageId')
-    job = store.get(f'jobs/{job_id}') if job_id else None
-    stage = store.get(f'stages/{stage_id}') if stage_id else None
+    job = _peek(store, f'jobs/{job_id}') if job_id else None
+    stage = _peek(store, f'stages/{stage_id}') if stage_id else None
     if not job:
         return 'Unknown job'
     if not stage or stage.get('job') != job_id:
@@ -655,7 +719,6 @@ def check_receipt(store, role, doc_id, old, new):
     hyg = check_receipt_hygiene(store, 'receipts', doc_id, old, new)
     if hyg:
         return hyg
-    open_bal = max(0.0, num(stage.get('amount')) - num(stage.get('receivedAmt')))
     if not can_rec:
         if old is not None:
             return 'Posted receipts cannot be edited: ask Accounts or Admin'
@@ -663,15 +726,10 @@ def check_receipt(store, role, doc_id, old, new):
             return 'Posted receipts must start as pending'
         if new.get('postedByRole') != role:
             return 'Invalid poster role'
-        if amount > open_bal + EPS:
-            return 'More than the open stage balance'
         return None
     if old is None:
         if new.get('status') not in ('pending', 'approved'):
             return 'Invalid receipt status'
-        cap = open_bal if new.get('status') == 'pending' else num(stage.get('amount'))
-        if amount > cap + EPS:
-            return 'More than the stage balance'
         return None
     if old.get('status') != 'pending' or new.get('status') not in ('approved', 'rejected'):
         return 'Only pending receipts can be approved or rejected'

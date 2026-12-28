@@ -82,6 +82,8 @@ body.sb-collapsed .shell{grid-template-columns:68px 1fr}
 .icon-btn:hover{color:#fff;border-color:rgba(255,255,255,.45);background:rgba(255,255,255,.16)}
 #topbar .icon-btn{background:var(--soft);color:var(--accent);border-color:var(--line)}
 #topbar .icon-btn:hover{background:var(--accentsoft);border-color:var(--accent)}
+:root[data-theme=dark] #topbar .icon-btn{background:#1b2c44;color:#f0b44c;border-color:#355075}
+:root[data-theme=dark] #topbar .icon-btn:hover{background:#243a59;border-color:#f0b44c}
 
 .sb-nav{flex:1;overflow-y:auto;overflow-x:hidden;padding:12px 9px 14px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.22) transparent}
 .sb-grp{margin-bottom:14px}
@@ -103,7 +105,7 @@ body.sb-collapsed .shell{grid-template-columns:68px 1fr}
 .sb-user b{font-size:12.5px;color:rgba(255,255,255,.92);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .role-badge{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:99px;background:rgba(240,180,76,.22);color:#f0b44c;border:1px solid rgba(240,180,76,.4)}
 .sb-viewas{display:flex;align-items:center;gap:6px;font-size:11px;color:rgba(255,255,255,.55)}
-.sb-viewas select{flex:1;min-height:26px;font-size:11.5px;padding:2px 22px 2px 7px;background-color:rgba(255,255,255,.1);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75l3.5-3.5' fill='none' stroke='%23c8d8ee' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 6px center;border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:6px;box-shadow:none}
+.sb-viewas select{flex:1;min-height:26px;font-size:11.5px;padding:2px 6px;background-color:rgba(255,255,255,.1);background-image:none;border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:6px;box-shadow:none}
 .sb-viewas select option{background:#fff;color:#0b1f3a}
 #hosted-links{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:11.5px}
 #hosted-links a{text-decoration:none;color:rgba(255,255,255,.52);font-weight:600}
@@ -181,8 +183,8 @@ main{padding:clamp(14px,2vw,22px) clamp(14px,2vw,24px) 72px;max-width:1440px;wid
 
 /* Inline Dashboard Status & Remarks */
 .quick-stat{
- font:inherit;font-size:11.5px;font-weight:700;padding:2px 22px 2px 8px;min-height:27px;border-radius:6px;
- border:1px solid var(--line);background-color:var(--soft);background-position:right 6px center;color:var(--ink);cursor:pointer;max-width:175px;box-shadow:none;
+ font:inherit;font-size:11.5px;font-weight:700;padding:2px 7px;min-height:27px;border-radius:6px;
+ border:1px solid var(--line);background-color:var(--soft);background-image:none;color:var(--ink);cursor:pointer;max-width:175px;box-shadow:none;
 }
 .quick-stat[data-tone="ok"]{background-color:var(--greenbg);color:var(--green);border-color:color-mix(in srgb,var(--green),transparent 65%)}
 .quick-stat[data-tone="blue"]{background-color:var(--accentsoft);color:var(--accent);border-color:color-mix(in srgb,var(--accent),transparent 65%)}
@@ -229,22 +231,23 @@ tr.section>th{padding-top:14px;background:var(--bg)}
 .bar label{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--field-lbl)}
 .bar input,.bar select{min-height:32px;font-size:12.5px}
 /* SAP Smart Filter Bar & Aligned Fit-to-Text Filter Tiles */
-.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-start;background:linear-gradient(180deg,color-mix(in srgb,var(--tile-bar),var(--bg) 35%) 0%,var(--tile-bar) 100%);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:9px;padding:6px 9px;margin:10px 0;box-shadow:0 1px 3px rgb(11 31 58/.04)}
-.filter-group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.toolbar .filter-group>label{display:inline-flex;align-items:center;gap:0;height:32px;width:fit-content;max-width:100%;padding:0 0 0 9px;background-color:var(--tile-cap);border:1px solid var(--field-border);border-radius:7px;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);white-space:nowrap;overflow:hidden;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04);transition:border-color .15s,box-shadow .15s,background-color .15s,color .15s}
+.toolbar{position:relative;display:flex;flex-wrap:wrap;gap:7px;align-items:center;justify-content:flex-start;background:linear-gradient(180deg,color-mix(in srgb,var(--tile-bar),var(--bg) 35%) 0%,var(--tile-bar) 100%);border:1px solid var(--line);border-top:2.5px solid var(--accent);border-radius:8px;padding:7px 10px;margin:10px 0;box-shadow:0 1px 3px rgb(11 31 58/.04)}
+.filter-group{display:flex;flex:1 1 auto;flex-wrap:wrap;gap:7px;align-items:center}
+.toolbar .filter-group>label{display:inline-flex;align-items:center;gap:0;height:34px;width:fit-content;max-width:100%;padding:0 0 0 10px;background-color:var(--tile-cap);border:1px solid var(--field-border);border-radius:6px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);white-space:nowrap;overflow:hidden;line-height:1;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04);transition:border-color .15s,box-shadow .15s,background-color .15s,color .15s}
 .toolbar .filter-group>label:hover{border-color:color-mix(in srgb,var(--accent),var(--field-border) 35%);box-shadow:inset 0 -1.5px 0 var(--accent),0 1px 3px rgb(11 31 58/.06);color:var(--ink)}
 .toolbar .filter-group>label:focus-within{border-color:var(--accent);background-color:var(--accentsoft);color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent),0 0 0 2.5px color-mix(in srgb,var(--accent),transparent 84%)}
-.toolbar .filter-group>label select,.toolbar .filter-group>label input[type=date],.toolbar .filter-group>label input[type=search]{width:auto;min-width:0;height:100%;min-height:0;margin-left:8px;padding:0 9px;border:0;border-left:1px solid color-mix(in srgb,var(--line),transparent 20%);border-radius:0;background-color:var(--field-bg);color:var(--ink);font-size:12px;font-weight:600;text-transform:none;letter-spacing:0;box-shadow:none}
-.toolbar .filter-group>label select{padding:0 24px 0 9px;background-position:right 7px center}
-.toolbar .filter-group>label input[type=search]{padding:0 9px 0 28px;background-position:8px center;width:165px}
+.toolbar .filter-group>label select,.toolbar .filter-group>label input[type=date],.toolbar .filter-group>label input[type=search]{flex:0 0 auto;width:auto;min-width:max-content;height:32px;min-height:0;margin:0 0 0 8px;padding:0 10px;border:0;border-left:1px solid color-mix(in srgb,var(--line),transparent 15%);border-radius:0;background-color:var(--field-bg);background-image:none;color:var(--ink);font-size:12px;font-weight:600;line-height:normal;white-space:nowrap;text-transform:none;letter-spacing:0;box-shadow:none}
+.toolbar .filter-group>label select{appearance:auto;-webkit-appearance:menulist;height:32px;padding:7px 10px;line-height:18px;min-width:fit-content}
+.toolbar .filter-group>label input[type=date]{padding:0 8px}
+.toolbar .filter-group>label input[type=search]{padding:0 9px 0 28px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.8' fill='none' stroke='%236c84a3' stroke-width='1.7'/%3E%3Cpath d='M10.7 10.7L14 14' stroke='%236c84a3' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:8px center;background-size:13px;width:170px;min-width:140px}
 .toolbar .filter-group>label select:hover,.toolbar .filter-group>label input[type=date]:hover,.toolbar .filter-group>label input[type=search]:hover,.toolbar .filter-group>label select:focus,.toolbar .filter-group>label input[type=date]:focus,.toolbar .filter-group>label input[type=search]:focus{box-shadow:none;outline:none;border-left-color:color-mix(in srgb,var(--accent),var(--line) 55%);background-color:var(--field-bg)}
-.toolbar input[type=search]{height:32px;min-height:32px;flex:0 1 230px;width:215px;margin:0;padding:0 10px 0 29px;border:1px solid var(--field-border);border-radius:7px;background-color:var(--field-bg);font-size:12px;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04);transition:flex-basis .18s ease,border-color .15s,box-shadow .15s}
-.toolbar input[type=search]:focus{flex-basis:260px;border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent),0 0 0 2.5px color-mix(in srgb,var(--accent),transparent 84%)}
-.toolbar .seg{height:32px;align-items:center;padding:2px;background-color:var(--tile-cap);border:1px solid var(--field-border);border-radius:7px;gap:2px;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04)}
-.toolbar .seg button{min-height:26px;height:26px;padding:0 10px;font-size:11.5px;border-radius:5px}
+.toolbar input[type=search]{height:34px;min-height:34px;flex:0 1 220px;width:210px;margin:0;padding:0 10px 0 29px;border:1px solid var(--field-border);border-radius:6px;background-color:var(--field-bg);font-size:12px;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04);transition:flex-basis .18s ease,border-color .15s,box-shadow .15s}
+.toolbar input[type=search]:focus{flex-basis:250px;border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent),0 0 0 2.5px color-mix(in srgb,var(--accent),transparent 84%)}
+.toolbar .seg{height:34px;align-items:center;padding:3px;background-color:var(--tile-cap);border:1px solid var(--field-border);border-radius:6px;gap:3px;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04)}
+.toolbar .seg button{min-height:26px;height:26px;padding:0 10px;font-size:11.5px;border-radius:4px;line-height:1}
 .toolbar .seg button.on{box-shadow:0 1px 3px color-mix(in srgb,var(--accent),transparent 62%)}
-.toolbar .filter-group>label>.seg{height:100%;margin-left:8px;padding:2px 3px;border:0;border-left:1px solid color-mix(in srgb,var(--line),transparent 20%);border-radius:0;background-color:var(--field-bg);box-shadow:none}
-.toolbar .filter-group>label>.seg button{min-height:24px;height:24px;padding:0 8px;font-size:11px;border-radius:4px}
+.toolbar .filter-group>label>.seg{align-self:stretch;height:auto;margin-left:8px;padding:3px 4px;border:0;border-left:1px solid color-mix(in srgb,var(--line),transparent 15%);border-radius:0;background-color:var(--field-bg);box-shadow:none;gap:3px}
+.toolbar .filter-group>label>.seg button{min-height:24px;height:24px;padding:0 8px;font-size:11px;border-radius:4px;line-height:1}
 .section-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin:18px 0 8px}
 .section-head h2,.section-head h3,.section-head h1{margin:0}
 .btn-row{display:inline-flex;flex-wrap:wrap;gap:7px;align-items:center}
@@ -260,11 +263,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* SAP Fiori Horizon-style Field Bars */
 input,select,textarea{font:inherit;font-size:13px;padding:5px 10px;border:1px solid var(--field-border);border-radius:6px;background-color:var(--field-bg);color:var(--ink);min-height:34px;max-width:100%;box-shadow:inset 0 -1.5px 0 var(--field-bottom),0 1px 2px rgb(11 31 58/.04);transition:border-color .15s,box-shadow .15s,background-color .15s}
 input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--mute),transparent 24%);font-weight:400}
-select{appearance:none;-webkit-appearance:none;padding-right:28px;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75l3.5-3.5' fill='none' stroke='%235b7494' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;background-size:12px}
+select{cursor:pointer;padding-right:8px}
 input[type=search]{flex:0 1 260px;padding-left:29px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.8' fill='none' stroke='%236c84a3' stroke-width='1.7'/%3E%3Cpath d='M10.7 10.7L14 14' stroke='%236c84a3' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:9px center;background-size:13px}
-input:hover:not(:disabled):not([readonly]),select:hover:not(:disabled),textarea:hover:not(:disabled):not([readonly]){border-color:color-mix(in srgb,var(--accent),var(--field-border) 35%);background-color:var(--field-bg-hover);box-shadow:inset 0 -1.5px 0 var(--accent),0 1px 3px rgb(11 31 58/.06)}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);background-color:var(--field-bg);box-shadow:inset 0 -2px 0 var(--accent),0 0 0 3px color-mix(in srgb,var(--accent),transparent 84%)}
-input[readonly],input:disabled,select:disabled,textarea[readonly],textarea:disabled{background-color:var(--field-bg-ro);border-color:var(--line);border-style:dashed;color:var(--mute);box-shadow:none;cursor:not-allowed}
+:where(input,select,textarea):where(:hover:not(:disabled):not([readonly])){border-color:color-mix(in srgb,var(--accent),var(--field-border) 35%);background-color:var(--field-bg-hover);box-shadow:inset 0 -1.5px 0 var(--accent),0 1px 3px rgb(11 31 58/.06)}
+:where(input,select,textarea):where(:focus){outline:none;border-color:var(--accent);background-color:var(--field-bg);box-shadow:inset 0 -2px 0 var(--accent),0 0 0 3px color-mix(in srgb,var(--accent),transparent 84%)}
+:where(input,select,textarea):where([readonly],:disabled){background-color:var(--field-bg-ro);border-color:var(--line);border-style:dashed;color:var(--mute);box-shadow:none;cursor:not-allowed}
 input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--accent);border:none;box-shadow:none;background-color:transparent}
 input.amt{width:105px;text-align:right}
 .seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;background:var(--soft);border:1px solid var(--line);border-radius:9px}
@@ -518,11 +521,11 @@ const DEFAULT_CATALOG=[
 const catalog=()=>Array.isArray(S.settings.productCatalog)&&S.settings.productCatalog.length?S.settings.productCatalog:DEFAULT_CATALOG;
 const costCats=()=>Array.isArray(S.settings.costCategories)&&S.settings.costCategories.length?S.settings.costCategories:Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
 const saleCats=()=>Array.isArray(S.settings.saleCategories)&&S.settings.saleCategories.length?S.settings.saleCategories:DEFAULT_SALE_CATS;
-const saleCatMap=()=>Object.fromEntries(saleCats().map(c=>[c.key,c.label]));
+const saleCatMap=()=>ix().saleCatMap;
 const saleCatLabel=k=>saleCatMap()[k]||k||'';
-const saleCatNeedsSup=k=>!!saleCats().find(c=>c.key===k)?.needSupplier;
+const saleCatNeedsSup=k=>ix().saleCatSup.has(k);
 const saleChannels=()=>Array.isArray(S.settings.saleChannels)&&S.settings.saleChannels.length?S.settings.saleChannels:DEFAULT_SALE_CHANNELS;
-const saleChannelMap=()=>Object.fromEntries(saleChannels().map(c=>[c.key,c.label]));
+const saleChannelMap=()=>ix().saleChannelMap;
 const catalogProduct=name=>catalog().find(p=>p.name===name);
 const lineCat=it=>saleCatMap()[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':(saleCats()[0]?.key||'inhouse');
 const DEFAULTS={slaCostHours:12,slaOrderHours:48,slaRequestHours:12,fabDays:10,paintDays:3,deliverDays:25,countStart:'first',salesSeesCost:false,brand:'Shades Oman CRM',currency:'OMR',vatRate:5};
@@ -597,18 +600,15 @@ const names={},wantNames=new Set();
 function nm(id,fallback){if(id){if(names[id])return esc(names[id]);wantNames.add(id)}return esc(fallback==='Import'?'From sheet':fallback||(id?'User':''))}
 const byWho=r=>nm(r&&r.byId,r&&r.byName);
 
-/* ---------- duplicate sales number check ---------- */
+/* ---------- duplicate sales number check (O(1) via IX) ---------- */
 function jobNoExists(raw,excludeId){
   const target=String(raw||'').trim().toLowerCase();
   if(!target)return false;
+  const hits=ix().jobsLower.get(target);
+  if(!hits)return false;
   const excl=String(excludeId||'').trim().toLowerCase();
-  for(const [id,j] of Object.entries(S.jobs)){
-    const cid=String(id).trim().toLowerCase();
-    if(excl&&cid===excl)continue;
-    if(cid===target)return true;
-    const jf=String(j?.job||'').trim().toLowerCase();
-    if(jf&&jf===target)return true;
-  }
+  if(!excl)return true;
+  for(const id of hits)if(String(id).trim().toLowerCase()!==excl)return true;
   return false;
 }
 
@@ -617,9 +617,15 @@ let IX=null;
 function ts(s){if(!s)return NaN;const m=ix().ts;let v=m.get(s);if(v===undefined){v=Date.parse(s);m.set(s,v)}return v}
 function ix(){
   if(IX)return IX;
-  const costsByJob={},stagesByJob={},paysByCost={},paysByJob={},reqByCost={},paysByReqLine={},paidByCost={},paidByJob={},varsByJob={};
+  const costsByJob={},stagesByJob={},paysByCost={},paysByJob={},reqByCost={},reqsByJob={},firstReqAtByJob={},paysByReqLine={},paidByCost={},paidByJob={},varsByJob={};
+  const recsByJob={},pendRecByJob={},pendRecByStage={},appRecByStage={},extrasByJob={},jobsLower=new Map();
   const hasPayOrReq=new Set(),tsMap=new Map();
   const dNow=new Date(),now=dNow.getTime(),todayStr=isoDay(dNow);
+  const sCats=saleCats(),sCatMap=Object.fromEntries(sCats.map(c=>[c.key,c.label])),sCatSup=new Set(sCats.filter(c=>c.needSupplier).map(c=>c.key));
+  const sChans=saleChannels(),sChanMap=Object.fromEntries(sChans.map(c=>[c.key,c.label]));
+  for(const [id,j] of Object.entries(S.jobs)){
+    for(const raw of [id,j?.job]){const k=String(raw||'').trim().toLowerCase();if(!k)continue;let set=jobsLower.get(k);if(!set)jobsLower.set(k,set=new Set());set.add(id)}
+  }
   for(const c of Object.values(S.costs))(costsByJob[c.job]=costsByJob[c.job]||[]).push(c);
   for(const k in costsByJob)costsByJob[k].sort(byIdSort);
   for(const s of Object.values(S.stages))(stagesByJob[s.job]=stagesByJob[s.job]||[]).push(s);
@@ -634,14 +640,33 @@ function ix(){
     if(p.requestId){const k=p.requestId+'|'+p.costId;(paysByReqLine[k]=paysByReqLine[k]||[]).push(p)}
   }
   for(const v of Object.values(S.variances))(varsByJob[v.job]=varsByJob[v.job]||[]).push(v);
+  for(const x of Object.values(S.extras))(extrasByJob[x.job]=extrasByJob[x.job]||[]).push(x);
+  for(const r of Object.values(S.receipts)){
+    (recsByJob[r.job]=recsByJob[r.job]||[]).push(r);
+    if(r.status==='pending'){
+      (pendRecByJob[r.job]=pendRecByJob[r.job]||[]).push(r);
+      (pendRecByStage[r.stageId]=pendRecByStage[r.stageId]||[]).push(r);
+    }else if(r.status==='approved'){
+      appRecByStage[r.stageId]=(appRecByStage[r.stageId]||0)+num(r.amount);
+    }
+  }
   const reqs=Object.values(S.requests).filter(r=>r.lines).sort((a,b)=>a.at===b.at?0:a.at<b.at?1:-1);
-  for(const r of reqs)for(const l of r.lines){
-    (reqByCost[l.costId]=reqByCost[l.costId]||[]).push({r,l});
-    if(!l.cancelled)hasPayOrReq.add(l.job);
+  for(const r of reqs){
+    const seenJobs=new Set();
+    for(const l of r.lines){
+      (reqByCost[l.costId]=reqByCost[l.costId]||[]).push({r,l});
+      if(!seenJobs.has(l.job)){seenJobs.add(l.job);(reqsByJob[l.job]=reqsByJob[l.job]||[]).push(r)}
+      if(!l.cancelled){
+        hasPayOrReq.add(l.job);
+        if(r.at&&(!firstReqAtByJob[l.job]||r.at<firstReqAtByJob[l.job]))firstReqAtByJob[l.job]=r.at;
+      }
+    }
   }
   return IX={
     now,today:todayStr,ts:tsMap,dt:new Map(),lists:{},
-    costsByJob,stagesByJob,paysByCost,paysByJob,reqByCost,paysByReqLine,paidByCost,paidByJob,varsByJob,
+    saleCatMap:sCatMap,saleCatSup:sCatSup,saleChannelMap:sChanMap,jobsLower,
+    costsByJob,stagesByJob,paysByCost,paysByJob,reqByCost,reqsByJob,firstReqAtByJob,paysByReqLine,paidByCost,paidByJob,varsByJob,
+    recsByJob,pendRecByJob,pendRecByStage,appRecByStage,extrasByJob,
     reqsSorted:reqs,hasPayOrReq,
     lineState:new Map(),openReq:{},costFlag:{},
     costState:{},clock:{},openRec:{},jobCalc:{},sched:{},deliv:{},prod:{},alerts:null,
@@ -785,7 +810,7 @@ function jobClock(j){
   if(!j.bookedAt||isOverhead(j)||j.closed||j.deliveredAt||j.installedAt)return cache[j.job]=null;
   const costed=j.firstCostedAt||j.costingDoneAt||null,now=ix().now;
   let paid=null;for(const p of ix().paysByJob[j.job]||[]){const d=p.at||p.date;if(d&&(!paid||d<paid))paid=d}
-  let reqAt=null;for(const r of reqsSorted())if(r.lines.some(l=>l.job===j.job&&!l.cancelled)&&r.at&&(!reqAt||r.at<reqAt))reqAt=r.at;
+  const reqAt=ix().firstReqAtByJob[j.job]||null;
   const requested=reqAt||paid||null,ordered=j.materialOrderedAt||requested||null;
   const step=(k,from,done)=>{
     const limit=slaHours(k)*H,due=from?ts(from)+limit:null,late=!!due&&(done?ts(done):now)>due;
@@ -861,8 +886,8 @@ function stageName(j){
   return 'Delivery';
 }
 const needsMaterialOrder=j=>!j.closed&&!isOverhead(j)&&costingState(j).done&&!ix().hasPayOrReq.has(j.job);
-const pendingRecsFor=stageId=>list('receipts').filter(r=>r.stageId===stageId&&r.status==='pending');
-const pendingRecsForJob=jobId=>list('receipts').filter(r=>r.job===jobId&&r.status==='pending');
+const pendingRecsFor=stageId=>ix().pendRecByStage[stageId]||[];
+const pendingRecsForJob=jobId=>ix().pendRecByJob[jobId]||[];
 const installGateReason=g=>!g.tagged?'payment stages not tagged':g.untagged.length?'unpaid payment stage(s) not tagged':`${f(sum(g.missing,x=>x.amount))} ${CUR()} client receipt missing`;
 function installOverrideActive(j){
   if(!j||j.closed||isOverhead(j))return null;
@@ -897,14 +922,13 @@ function jobTimeline(j){
   const push=(at,kind,title,detail='',amount=null,by='')=>ev.push({at:at||'',kind,title,detail:String(detail||''),amount,by});
   if(j.bookedAt)push(j.bookedAt,'status','Provisional Sale Booked',`Sale ${f(j.sale)} ${CUR()} · ${categoryOf(j)} · ${channelLabel(j)}`,num(j.sale),nm(j.bookedById));
   // Advance & client receipts
-  for(const r of list('receipts'))if(r.job===id){
+  for(const r of ix().recsByJob[id]||[]){
     const tag=r.status==='pending'?'Pending approval':r.status==='rejected'?'Rejected':r.status==='voided'?'Undone / Voided':'Approved';
     const isAdv=/adv/i.test(r.stage||'');
     push(r.approvedAt||r.postedAt||r.date||r.at,'receipt',`${isAdv?'Advance ':''}Receipt (${tag}): ${r.stage||'Stage'}`,[r.cashbookName,r.receivedByName].filter(Boolean).join(' · '),num(r.amount),r.postedByName||nm(r.postedById));
   }
   for(const s of stagesOf(id)){
-    const logged=list('receipts').filter(r=>r.stageId===s._id&&r.status==='approved');
-    const loggedSum=sum(logged,r=>r.amount);
+    const loggedSum=ix().appRecByStage[s._id]||0;
     if(num(s.receivedAmt)-loggedSum>0.0005){
       const isAdv=s.gate==='advance'||/adv/i.test(s.stage||'');
       push(s.receivedDate||s.at,'receipt',`${isAdv?'Advance ':''}Receipt: ${s.stage||'Stage'}`,[s.cashbookName,s.receivedByName].filter(Boolean).join(' · '),r3(num(s.receivedAmt)-loggedSum),byWho(s));
@@ -916,11 +940,11 @@ function jobTimeline(j){
     push(rev.openedAt,'costing',`Re-costing Opened (Rev ${rev.no})`,rev.reason||'',num(rev.total),nm(rev.openedById));
     if(rev.closedAt)push(rev.closedAt,'costing',`Re-costing Submitted (Rev ${rev.no})`,`${f(rev.total)} → ${f(rev.newTotal)} ${CUR()}`,num(rev.newTotal),nm(rev.closedById));
   }
-  for(const x of list('extras'))if(x.job===id)push(x.at,'costing',`Extra Cost Logged: ${x.desc}`,`${EXTRA_KINDS[x.kind]||'Extra'}${x.note?' · '+x.note:''}`,S.costs[x.costId]?num(S.costs[x.costId].total):null,nm(x.byId,x.byName));
+  for(const x of ix().extrasByJob[id]||[])push(x.at,'costing',`Extra Cost Logged: ${x.desc}`,`${EXTRA_KINDS[x.kind]||'Extra'}${x.note?' · '+x.note:''}`,S.costs[x.costId]?num(S.costs[x.costId].total):null,nm(x.byId,x.byName));
   for(const v of varsOf(id))push(v.at,'costing','Cost Variance Booked',`${v.reason||'Unpaid expense written off'}${v.lines?.length?` (${v.lines.length} line${v.lines.length===1?'':'s'})`:''}`,num(v.amount),nm(v.byId,v.byName));
   // Payment requests & supplier payments
-  for(const r of reqsSorted()){
-    const mine=r.lines.filter(l=>l.job===id);if(!mine.length)continue;
+  for(const r of ix().reqsByJob[id]||[]){
+    const mine=r.lines.filter(l=>l.job===id);
     const amt=r3(sum(mine.filter(l=>!l.cancelled),l=>l.amount));
     push(r.at,'request',`Payment Request ${r.no}`,mine.map(l=>`${l.desc}${l.cancelled?' (cancelled)':''}`).join(', '),amt,byWho(r));
   }

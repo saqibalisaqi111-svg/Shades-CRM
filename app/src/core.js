@@ -94,11 +94,11 @@ const DEFAULT_CATALOG=[
 const catalog=()=>Array.isArray(S.settings.productCatalog)&&S.settings.productCatalog.length?S.settings.productCatalog:DEFAULT_CATALOG;
 const costCats=()=>Array.isArray(S.settings.costCategories)&&S.settings.costCategories.length?S.settings.costCategories:Array.isArray(S.settings.materialCategories)&&S.settings.materialCategories.length?S.settings.materialCategories:CATS;
 const saleCats=()=>Array.isArray(S.settings.saleCategories)&&S.settings.saleCategories.length?S.settings.saleCategories:DEFAULT_SALE_CATS;
-const saleCatMap=()=>Object.fromEntries(saleCats().map(c=>[c.key,c.label]));
+const saleCatMap=()=>ix().saleCatMap;
 const saleCatLabel=k=>saleCatMap()[k]||k||'';
-const saleCatNeedsSup=k=>!!saleCats().find(c=>c.key===k)?.needSupplier;
+const saleCatNeedsSup=k=>ix().saleCatSup.has(k);
 const saleChannels=()=>Array.isArray(S.settings.saleChannels)&&S.settings.saleChannels.length?S.settings.saleChannels:DEFAULT_SALE_CHANNELS;
-const saleChannelMap=()=>Object.fromEntries(saleChannels().map(c=>[c.key,c.label]));
+const saleChannelMap=()=>ix().saleChannelMap;
 const catalogProduct=name=>catalog().find(p=>p.name===name);
 const lineCat=it=>saleCatMap()[it?.category]?it.category:it?.itemType==='supplier'?'svc_out':it?.itemType==='service'?'svc_in':(saleCats()[0]?.key||'inhouse');
 const DEFAULTS={slaCostHours:12,slaOrderHours:48,slaRequestHours:12,fabDays:10,paintDays:3,deliverDays:25,countStart:'first',salesSeesCost:false,brand:'Shades Oman CRM',currency:'OMR',vatRate:5};
@@ -173,18 +173,15 @@ const names={},wantNames=new Set();
 function nm(id,fallback){if(id){if(names[id])return esc(names[id]);wantNames.add(id)}return esc(fallback==='Import'?'From sheet':fallback||(id?'User':''))}
 const byWho=r=>nm(r&&r.byId,r&&r.byName);
 
-/* ---------- duplicate sales number check ---------- */
+/* ---------- duplicate sales number check (O(1) via IX) ---------- */
 function jobNoExists(raw,excludeId){
   const target=String(raw||'').trim().toLowerCase();
   if(!target)return false;
+  const hits=ix().jobsLower.get(target);
+  if(!hits)return false;
   const excl=String(excludeId||'').trim().toLowerCase();
-  for(const [id,j] of Object.entries(S.jobs)){
-    const cid=String(id).trim().toLowerCase();
-    if(excl&&cid===excl)continue;
-    if(cid===target)return true;
-    const jf=String(j?.job||'').trim().toLowerCase();
-    if(jf&&jf===target)return true;
-  }
+  if(!excl)return true;
+  for(const id of hits)if(String(id).trim().toLowerCase()!==excl)return true;
   return false;
 }
 
@@ -193,9 +190,15 @@ let IX=null;
 function ts(s){if(!s)return NaN;const m=ix().ts;let v=m.get(s);if(v===undefined){v=Date.parse(s);m.set(s,v)}return v}
 function ix(){
   if(IX)return IX;
-  const costsByJob={},stagesByJob={},paysByCost={},paysByJob={},reqByCost={},paysByReqLine={},paidByCost={},paidByJob={},varsByJob={};
+  const costsByJob={},stagesByJob={},paysByCost={},paysByJob={},reqByCost={},reqsByJob={},firstReqAtByJob={},paysByReqLine={},paidByCost={},paidByJob={},varsByJob={};
+  const recsByJob={},pendRecByJob={},pendRecByStage={},appRecByStage={},extrasByJob={},jobsLower=new Map();
   const hasPayOrReq=new Set(),tsMap=new Map();
   const dNow=new Date(),now=dNow.getTime(),todayStr=isoDay(dNow);
+  const sCats=saleCats(),sCatMap=Object.fromEntries(sCats.map(c=>[c.key,c.label])),sCatSup=new Set(sCats.filter(c=>c.needSupplier).map(c=>c.key));
+  const sChans=saleChannels(),sChanMap=Object.fromEntries(sChans.map(c=>[c.key,c.label]));
+  for(const [id,j] of Object.entries(S.jobs)){
+    for(const raw of [id,j?.job]){const k=String(raw||'').trim().toLowerCase();if(!k)continue;let set=jobsLower.get(k);if(!set)jobsLower.set(k,set=new Set());set.add(id)}
+  }
   for(const c of Object.values(S.costs))(costsByJob[c.job]=costsByJob[c.job]||[]).push(c);
   for(const k in costsByJob)costsByJob[k].sort(byIdSort);
   for(const s of Object.values(S.stages))(stagesByJob[s.job]=stagesByJob[s.job]||[]).push(s);
@@ -210,14 +213,33 @@ function ix(){
     if(p.requestId){const k=p.requestId+'|'+p.costId;(paysByReqLine[k]=paysByReqLine[k]||[]).push(p)}
   }
   for(const v of Object.values(S.variances))(varsByJob[v.job]=varsByJob[v.job]||[]).push(v);
+  for(const x of Object.values(S.extras))(extrasByJob[x.job]=extrasByJob[x.job]||[]).push(x);
+  for(const r of Object.values(S.receipts)){
+    (recsByJob[r.job]=recsByJob[r.job]||[]).push(r);
+    if(r.status==='pending'){
+      (pendRecByJob[r.job]=pendRecByJob[r.job]||[]).push(r);
+      (pendRecByStage[r.stageId]=pendRecByStage[r.stageId]||[]).push(r);
+    }else if(r.status==='approved'){
+      appRecByStage[r.stageId]=(appRecByStage[r.stageId]||0)+num(r.amount);
+    }
+  }
   const reqs=Object.values(S.requests).filter(r=>r.lines).sort((a,b)=>a.at===b.at?0:a.at<b.at?1:-1);
-  for(const r of reqs)for(const l of r.lines){
-    (reqByCost[l.costId]=reqByCost[l.costId]||[]).push({r,l});
-    if(!l.cancelled)hasPayOrReq.add(l.job);
+  for(const r of reqs){
+    const seenJobs=new Set();
+    for(const l of r.lines){
+      (reqByCost[l.costId]=reqByCost[l.costId]||[]).push({r,l});
+      if(!seenJobs.has(l.job)){seenJobs.add(l.job);(reqsByJob[l.job]=reqsByJob[l.job]||[]).push(r)}
+      if(!l.cancelled){
+        hasPayOrReq.add(l.job);
+        if(r.at&&(!firstReqAtByJob[l.job]||r.at<firstReqAtByJob[l.job]))firstReqAtByJob[l.job]=r.at;
+      }
+    }
   }
   return IX={
     now,today:todayStr,ts:tsMap,dt:new Map(),lists:{},
-    costsByJob,stagesByJob,paysByCost,paysByJob,reqByCost,paysByReqLine,paidByCost,paidByJob,varsByJob,
+    saleCatMap:sCatMap,saleCatSup:sCatSup,saleChannelMap:sChanMap,jobsLower,
+    costsByJob,stagesByJob,paysByCost,paysByJob,reqByCost,reqsByJob,firstReqAtByJob,paysByReqLine,paidByCost,paidByJob,varsByJob,
+    recsByJob,pendRecByJob,pendRecByStage,appRecByStage,extrasByJob,
     reqsSorted:reqs,hasPayOrReq,
     lineState:new Map(),openReq:{},costFlag:{},
     costState:{},clock:{},openRec:{},jobCalc:{},sched:{},deliv:{},prod:{},alerts:null,
@@ -361,7 +383,7 @@ function jobClock(j){
   if(!j.bookedAt||isOverhead(j)||j.closed||j.deliveredAt||j.installedAt)return cache[j.job]=null;
   const costed=j.firstCostedAt||j.costingDoneAt||null,now=ix().now;
   let paid=null;for(const p of ix().paysByJob[j.job]||[]){const d=p.at||p.date;if(d&&(!paid||d<paid))paid=d}
-  let reqAt=null;for(const r of reqsSorted())if(r.lines.some(l=>l.job===j.job&&!l.cancelled)&&r.at&&(!reqAt||r.at<reqAt))reqAt=r.at;
+  const reqAt=ix().firstReqAtByJob[j.job]||null;
   const requested=reqAt||paid||null,ordered=j.materialOrderedAt||requested||null;
   const step=(k,from,done)=>{
     const limit=slaHours(k)*H,due=from?ts(from)+limit:null,late=!!due&&(done?ts(done):now)>due;
@@ -437,8 +459,8 @@ function stageName(j){
   return 'Delivery';
 }
 const needsMaterialOrder=j=>!j.closed&&!isOverhead(j)&&costingState(j).done&&!ix().hasPayOrReq.has(j.job);
-const pendingRecsFor=stageId=>list('receipts').filter(r=>r.stageId===stageId&&r.status==='pending');
-const pendingRecsForJob=jobId=>list('receipts').filter(r=>r.job===jobId&&r.status==='pending');
+const pendingRecsFor=stageId=>ix().pendRecByStage[stageId]||[];
+const pendingRecsForJob=jobId=>ix().pendRecByJob[jobId]||[];
 const installGateReason=g=>!g.tagged?'payment stages not tagged':g.untagged.length?'unpaid payment stage(s) not tagged':`${f(sum(g.missing,x=>x.amount))} ${CUR()} client receipt missing`;
 function installOverrideActive(j){
   if(!j||j.closed||isOverhead(j))return null;
@@ -473,14 +495,13 @@ function jobTimeline(j){
   const push=(at,kind,title,detail='',amount=null,by='')=>ev.push({at:at||'',kind,title,detail:String(detail||''),amount,by});
   if(j.bookedAt)push(j.bookedAt,'status','Provisional Sale Booked',`Sale ${f(j.sale)} ${CUR()} · ${categoryOf(j)} · ${channelLabel(j)}`,num(j.sale),nm(j.bookedById));
   // Advance & client receipts
-  for(const r of list('receipts'))if(r.job===id){
+  for(const r of ix().recsByJob[id]||[]){
     const tag=r.status==='pending'?'Pending approval':r.status==='rejected'?'Rejected':r.status==='voided'?'Undone / Voided':'Approved';
     const isAdv=/adv/i.test(r.stage||'');
     push(r.approvedAt||r.postedAt||r.date||r.at,'receipt',`${isAdv?'Advance ':''}Receipt (${tag}): ${r.stage||'Stage'}`,[r.cashbookName,r.receivedByName].filter(Boolean).join(' · '),num(r.amount),r.postedByName||nm(r.postedById));
   }
   for(const s of stagesOf(id)){
-    const logged=list('receipts').filter(r=>r.stageId===s._id&&r.status==='approved');
-    const loggedSum=sum(logged,r=>r.amount);
+    const loggedSum=ix().appRecByStage[s._id]||0;
     if(num(s.receivedAmt)-loggedSum>0.0005){
       const isAdv=s.gate==='advance'||/adv/i.test(s.stage||'');
       push(s.receivedDate||s.at,'receipt',`${isAdv?'Advance ':''}Receipt: ${s.stage||'Stage'}`,[s.cashbookName,s.receivedByName].filter(Boolean).join(' · '),r3(num(s.receivedAmt)-loggedSum),byWho(s));
@@ -492,11 +513,11 @@ function jobTimeline(j){
     push(rev.openedAt,'costing',`Re-costing Opened (Rev ${rev.no})`,rev.reason||'',num(rev.total),nm(rev.openedById));
     if(rev.closedAt)push(rev.closedAt,'costing',`Re-costing Submitted (Rev ${rev.no})`,`${f(rev.total)} → ${f(rev.newTotal)} ${CUR()}`,num(rev.newTotal),nm(rev.closedById));
   }
-  for(const x of list('extras'))if(x.job===id)push(x.at,'costing',`Extra Cost Logged: ${x.desc}`,`${EXTRA_KINDS[x.kind]||'Extra'}${x.note?' · '+x.note:''}`,S.costs[x.costId]?num(S.costs[x.costId].total):null,nm(x.byId,x.byName));
+  for(const x of ix().extrasByJob[id]||[])push(x.at,'costing',`Extra Cost Logged: ${x.desc}`,`${EXTRA_KINDS[x.kind]||'Extra'}${x.note?' · '+x.note:''}`,S.costs[x.costId]?num(S.costs[x.costId].total):null,nm(x.byId,x.byName));
   for(const v of varsOf(id))push(v.at,'costing','Cost Variance Booked',`${v.reason||'Unpaid expense written off'}${v.lines?.length?` (${v.lines.length} line${v.lines.length===1?'':'s'})`:''}`,num(v.amount),nm(v.byId,v.byName));
   // Payment requests & supplier payments
-  for(const r of reqsSorted()){
-    const mine=r.lines.filter(l=>l.job===id);if(!mine.length)continue;
+  for(const r of ix().reqsByJob[id]||[]){
+    const mine=r.lines.filter(l=>l.job===id);
     const amt=r3(sum(mine.filter(l=>!l.cancelled),l=>l.amount));
     push(r.at,'request',`Payment Request ${r.no}`,mine.map(l=>`${l.desc}${l.cancelled?' (cancelled)':''}`).join(', '),amt,byWho(r));
   }

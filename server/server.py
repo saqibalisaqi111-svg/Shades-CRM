@@ -58,8 +58,10 @@ def cached_file(path, transform=None):
     with open(path, 'rb') as fh:
         raw = fh.read()
     val = transform(raw) if transform else raw
-    _file_cache[path] = (sig, val)
-    return val
+    gz = gzip.compress(val, compresslevel=6) if len(val) > 1024 else None
+    entry = (val, gz)
+    _file_cache[path] = (sig, entry)
+    return entry
 
 
 class Refused(Exception):
@@ -73,11 +75,13 @@ def apply_write(user, role, op, target, data):
     coll, doc_id = split_path(target)
     if op not in ('set', 'update', 'delete') or (op != 'delete' and not isinstance(data, dict)):
         raise ValueError('Bad write')
-    old = store.get(target)
+    old = store.peek(target)
     if data is not None and role != 'admin':
-        for field in rules.ACTOR_FIELDS:
-            if data.get(field) and data.get(field) != (old or {}).get(field):
-                data[field] = user['id']
+        if any(data.get(field) and data.get(field) != (old or {}).get(field) for field in rules.ACTOR_FIELDS):
+            data = dict(data)
+            for field in rules.ACTOR_FIELDS:
+                if data.get(field) and data.get(field) != (old or {}).get(field):
+                    data[field] = user['id']
     if op == 'delete':
         if old is None:
             return
@@ -88,11 +92,11 @@ def apply_write(user, role, op, target, data):
         new = merge(old, data)
     else:
         new = data
-    # Hard duplicate Sales / Job number block (case-insensitive for all roles; exact-ID set blocked for non-admins)
+    # Hard duplicate Sales / Job number block (case-insensitive for all roles; exact-ID set blocked for all roles — edits use update)
     if coll == 'jobs' and op == 'set' and new is not None and doc_id != 'GEN':
-        if old is not None and role != 'admin':
+        if old is not None:
             raise Refused('conflict', f'Sales / Job number {doc_id} already exists. Duplicate sales numbers are not allowed.', 409)
-        if old is None and (store.job_exists_ci(doc_id) or (new.get('job') and store.job_exists_ci(str(new['job'])))):
+        if store.job_exists_ci(doc_id) or (new.get('job') and store.job_exists_ci(str(new['job']))):
             raise Refused('conflict', f'Sales / Job number {doc_id} already exists. Duplicate sales numbers are not allowed.', 409)
     if coll in ('log', 'payments') and old is None and new is not None and role != 'admin':
         new = {**new, 'byId': user['id'], 'at': now_iso()}
@@ -107,7 +111,7 @@ def apply_write(user, role, op, target, data):
 def check_expected(item):
     if 'expect' not in item:
         return
-    want, old = item['expect'], store.get(item['path'])
+    want, old = item['expect'], store.peek(item['path'])
     ok = old is None if want is None else old is not None and all(old.get(k) == v for k, v in want.items())
     if not ok:
         raise Refused('conflict', 'Already saved, or someone else changed it. Nothing new was saved: check the figures.', 409)
@@ -171,11 +175,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith('/api/sync'):
             sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
 
-    def send(self, status, body, ctype='text/html; charset=utf-8', headers=(), frame_self=False, cache_control=None):
+    def send(self, status, body, ctype='text/html; charset=utf-8', headers=(), frame_self=False, cache_control=None, pre_gz=None):
         data = body if isinstance(body, bytes) else body.encode()
         extra = list(headers)
         if len(data) > 1024 and 'gzip' in self.headers.get('Accept-Encoding', '').lower():
-            data = gzip.compress(data, compresslevel=5)
+            data = pre_gz if pre_gz is not None else gzip.compress(data, compresslevel=5)
             extra.extend((('Content-Encoding', 'gzip'), ('Vary', 'Accept-Encoding')))
         self.send_response(status)
         self.send_header('Content-Type', ctype)
@@ -250,8 +254,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, 'ok', 'text/plain')
         if path in STATIC:
             cc = 'public, max-age=86400' if path.startswith('/vendor/') else None
-            return self.send(200, cached_file(os.path.join(WEB, STATIC[path])),
-                             'application/javascript; charset=utf-8', cache_control=cc)
+            raw, gz = cached_file(os.path.join(WEB, STATIC[path]))
+            return self.send(200, raw, 'application/javascript; charset=utf-8', cache_control=cc, pre_gz=gz)
         if store.user_count() == 0:
             return self.setup_page() if path == '/setup' else self.redirect('/setup')
         if path == '/login':
@@ -262,10 +266,10 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             return self.redirect('/login')
         if path == '/':
-            app = cached_file(APP_HTML, lambda b: b.replace(b'<head>', b'<head>\n<script src="/hosted.js"></script>', 1))
+            app, gz = cached_file(APP_HTML, lambda b: b.replace(b'<head>', b'<head>\n<script src="/hosted.js"></script>', 1))
             tok = self.token()
             hdrs = (self.cookie(tok, SESSION_SECONDS),) if store.should_refresh_cookie(tok) else ()
-            return self.send(200, app, headers=hdrs)
+            return self.send(200, app, headers=hdrs, pre_gz=gz)
         if path == '/account':
             return self.account_page()
         if path == '/users' and store.role_of(user) == 'admin':
@@ -284,13 +288,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0
             with store.lock:
-                raw_docs, rev = store.changes(since), store.rev()
-                restricted = sales_restricted(role)
-                docs = []
-                for d in raw_docs:
-                    ok, proj = visible_doc(role, user['id'], d['p'], d['d'], restricted)
-                    if ok:
-                        docs.append({'p': d['p'], 'd': proj} if proj is not d['d'] else d)
+                rev = store.rev()
+                if since > 0 and since >= rev:
+                    docs = []
+                else:
+                    raw_docs = store.changes(since)
+                    restricted = sales_restricted(role)
+                    docs = []
+                    for d in raw_docs:
+                        ok, proj = visible_doc(role, user['id'], d['p'], d['d'], restricted)
+                        if ok:
+                            docs.append({'p': d['p'], 'd': proj} if proj is not d['d'] else d)
             tok = self.token()
             hdrs = (self.cookie(tok, SESSION_SECONDS),) if store.should_refresh_cookie(tok) else ()
             return self.json({'rev': rev, 'role': role, 'docs': docs}, headers=hdrs)
@@ -301,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as err:
                 return self.err('invalid_argument', str(err), 400)
             with store.lock:
-                raw = store.get(target)
+                raw = store.peek(target)
                 ok, doc = visible_doc(role, user['id'], target, raw, sales_restricted(role))
             return self.json({'exists': ok and doc is not None, 'data': doc if ok else None})
         if path == '/api/profiles':
@@ -319,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
         job, fid = (query.get('job') or [''])[0], (query.get('id') or [''])[0]
         if not ID_RE.match(job) or job in ('.', '..') or not ID_RE.match(fid) or fid in ('.', '..'):
             return self.err('invalid_argument', 'Invalid file address', 400)
-        doc = store.get(f'jobs/{job}')
+        doc = store.peek(f'jobs/{job}')
         entry = next((d for d in ((doc or {}).get('drawings') or ()) if isinstance(d, dict) and d.get('id') == fid), None)
         if not doc or not entry:
             return self.err('not_found', 'Drawing not found', 404)
@@ -417,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         filename, data_b64 = str(body.get('filename') or '').strip(), body.get('dataBase64')
         if not ID_RE.match(job) or job in ('.', '..'):
             raise ValueError('Invalid job id')
-        if store.get(f'jobs/{job}') is None:
+        if store.peek(f'jobs/{job}') is None:
             return self.err('not_found', 'Unknown job', 404)
         if kind not in ('technical', 'site'):
             raise ValueError('Invalid drawing kind')
