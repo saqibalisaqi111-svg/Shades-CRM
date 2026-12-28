@@ -7,6 +7,9 @@ SERVER_DIR = os.path.join(ROOT, 'server')
 if SERVER_DIR not in sys.path:
     sys.path.insert(0, SERVER_DIR)
 
+from env import load_env  # noqa: E402
+load_env(ROOT)
+
 os.environ.setdefault('CRM_SECURE', '1')
 os.environ.setdefault('CRM_TRUST_PROXY', '1')
 

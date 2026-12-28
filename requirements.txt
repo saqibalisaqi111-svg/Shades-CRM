@@ -1,3 +1,11 @@
-# Shades Oman CRM uses Python 3.9+ standard library only.
-# Optional WSGI server for production deployment:
-# gunicorn>=21.2.0
+# Shades Oman CRM — Runtime Dependencies
+# -----------------------------------------------------------------------------
+# Shades Oman CRM uses the Python 3.9+ standard library ONLY (zero required
+# third-party packages). Keeping this file free of runtime dependencies ensures
+# `pip install -r requirements.txt` succeeds cleanly on restricted shared hosts
+# (e.g., cPanel / Phusion Passenger) without C compilers or outbound build tools.
+#
+# Recommended Python runtime: 3.12 (compatible with 3.9, 3.10, 3.11, 3.12, 3.13, 3.14)
+#
+# For optional VPS WSGI servers (Gunicorn/Waitress) and PDF manual rendering,
+# see: requirements-optional.txt

@@ -2,6 +2,11 @@ var/
 data/*.json
 __pycache__/
 *.pyc
+*.pyo
 *.sqlite
 *.sqlite-*
 .env
+.env.*
+!.env.example
+tmp/
+stderr.log

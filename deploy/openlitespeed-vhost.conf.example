@@ -1,0 +1,27 @@
+# Shades Oman CRM — OpenLiteSpeed / CyberPanel Reverse Proxy Snippet
+# Matches the live Hostinger VPS deployment architecture.
+#
+# Paste inside the target domain's OpenLiteSpeed Virtual Host config
+# (CyberPanel -> Websites -> List Websites -> Manage -> vHost Conf).
+# Ensure `address` matches `CRM_HOST:CRM_PORT` in `/opt/shades-oman-crm/.env`.
+
+extprocessor shadescrm {
+  type                    proxy
+  address                 127.0.0.1:8000
+  maxConns                100
+  pcKeepAliveTimeout      60
+  initTimeout             60
+  retryTimeout            0
+  respBuffer              0
+}
+
+context / {
+  type                    proxy
+  handler                 shadescrm
+  addDefaultCharset       off
+}
+
+# Security tip: Keep HTTPS forced (CyberPanel -> Rewrite Rules):
+#   RewriteEngine On
+#   RewriteCond %{HTTPS} !=on
+#   RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]

@@ -10,10 +10,13 @@
 import getpass, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+from env import load_env
+load_env(ROOT)
 from store import Store
 
-store = Store(os.environ.get('CRM_DB') or os.path.join(os.path.dirname(HERE), 'var', 'crm.sqlite'))
+store = Store(os.environ.get('CRM_DB') or os.path.join(ROOT, 'var', 'crm.sqlite'))
 
 
 def main(argv):

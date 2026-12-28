@@ -5,9 +5,13 @@ services:
       dockerfile: deploy/Dockerfile
     container_name: shades-oman-crm
     restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       CRM_HOST: "0.0.0.0"
       CRM_PORT: "8000"
+      CRM_DB: "/app/var/crm.sqlite"
       CRM_SECURE: "1"
       CRM_TRUST_PROXY: "1"
     volumes:

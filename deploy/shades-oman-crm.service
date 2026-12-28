@@ -1,10 +1,13 @@
 [Unit]
-Description=Shades Oman CRM
+Description=Shades Oman CRM (Architectural Shading & Structures)
 After=network.target
 
 [Service]
 Type=simple
+User=shadescrm
+Group=shadescrm
 WorkingDirectory=/opt/shades-oman-crm
+EnvironmentFile=-/opt/shades-oman-crm/.env
 Environment=CRM_HOST=127.0.0.1
 Environment=CRM_PORT=8000
 Environment=CRM_SECURE=1
@@ -12,6 +15,10 @@ Environment=CRM_TRUST_PROXY=1
 ExecStart=/usr/bin/python3 /opt/shades-oman-crm/server/server.py
 Restart=always
 RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

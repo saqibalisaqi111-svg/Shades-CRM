@@ -1,0 +1,44 @@
+# Shades Oman CRM — Apache / cPanel (Phusion Passenger) Configuration
+# -----------------------------------------------------------------------------
+# Place this file as `.htaccess` inside your domain's document root (e.g.,
+# `public_html/.htaccess` or your addon/subdomain folder) when hosting on
+# GoDaddy cPanel "Setup Python App" (Phusion Passenger).
+#
+# Replace YOUR_CPANEL_USER and YOUR_APP_FOLDER with your actual cPanel paths.
+# NOTE: cPanel's "Setup Python App" auto-generates a DO NOT REMOVE block —
+# merge only the rules you need and keep PassengerMaxPoolSize at 1 for SQLite.
+# -----------------------------------------------------------------------------
+
+# --- Phusion Passenger WSGI Routing (single-worker for SQLite WAL safety) ----
+PassengerEnabled On
+PassengerAppType wsgi
+PassengerStartupFile passenger_wsgi.py
+PassengerAppRoot /home/YOUR_CPANEL_USER/YOUR_APP_FOLDER
+PassengerMinInstances 1
+PassengerMaxPoolSize 1
+PassengerFriendlyErrorPages off
+
+# --- Force HTTPS -------------------------------------------------------------
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Block direct web access to private directories (even if placed in web root)
+    RewriteRule ^(var|server|database|tests|docs|deploy|tmp|\.git)(/|$) - [F,L,NC]
+</IfModule>
+
+# --- Protect Sensitive Files -------------------------------------------------
+<FilesMatch "(^\.env|\.sqlite|\.sqlite-wal|\.sqlite-shm|\.py$|\.pyc$|\.sql$|\.log$|requirements.*\.txt$|runtime\.txt$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# --- Disable Directory Listing -----------------------------------------------
+Options -Indexes

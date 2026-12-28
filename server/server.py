@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+from env import load_env
+load_env(ROOT)
 import rules
 from store import ID_RE, SESSION_SECONDS, Store, check_password, hash_password, now_iso, split_path
 

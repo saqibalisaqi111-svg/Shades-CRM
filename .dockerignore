@@ -1,6 +1,14 @@
 var/
 tests/
+docs/
 __pycache__/
 *.pyc
+*.pyo
+*.sqlite
+*.sqlite-*
 .git
 .env
+.env.*
+!.env.example
+tmp/
+stderr.log
