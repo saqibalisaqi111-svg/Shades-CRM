@@ -41,7 +41,13 @@ const scopeTd=j=>`<td>${esc(j.desc||j.progress||'')}${j.items?.length?`<div clas
 const quickStatusSel=j=>{
   const st=effectiveStatus(j);
   if(!can('status')||j.closed)return statusChip(st);
-  return `<select class="quick-stat" data-tone="${statusTone(st)}" data-quick-status="${esc(j.job)}" aria-label="Status for job ${esc(j.job)}">${JOB_STATUSES.map(s=>`<option value="${esc(s)}" ${s===st?'selected':''}>${esc(s)}</option>`).join('')}</select>`;
+  const gateOk=installGate(j).ok;
+  return `<select class="quick-stat" data-tone="${statusTone(st)}" data-quick-status="${esc(j.job)}" aria-label="Status for job ${esc(j.job)}">${JOB_STATUSES.filter(s=>s!=='Completed'||s===st).map(s=>{
+    const isInst=s==='In Installation'||s==='Installed / Handover';
+    const lbl=!gateOk&&isInst&&can('stage')?`${s} (Override — no receipt)`:s;
+    const dis=!gateOk&&isInst&&!can('stage')&&s!==st?' disabled':'';
+    return `<option value="${esc(s)}" ${s===st?'selected':''}${dis}>${esc(lbl)}</option>`;
+  }).join('')}</select>`;
 };
 const quickRemarkInput=j=>!can('status')||j.closed?esc(j.implRemarks||j.progress||''):`<input class="quick-remark" data-quick-remark="${esc(j.job)}" value="${esc(j.implRemarks||j.progress||'')}" placeholder="Type remark &amp; press Enter…" aria-label="Remark for job ${esc(j.job)}">`;
 
@@ -72,21 +78,23 @@ const DASH_STATUS_TABS=[
   ['Delivered','Delivered',j=>effectiveStatus(j)==='Delivered'],
   ['In Installation','Installation',j=>effectiveStatus(j)==='In Installation'],
   ['On Hold','On Hold',j=>effectiveStatus(j)==='On Hold'],
-  ['__delayed','Delayed',j=>scheduleState(j).label==='Delayed']
+  ['__delayed','Delayed',j=>scheduleState(j).label==='Delayed'],
+  ['__override','Install Override',j=>!!installOverrideActive(j)]
 ];
 function vHome(){
   const tabs=[['sales','Sales & Status'],['delay','Job delays']];if(seesCost())tabs.push(['jobs','Jobs in process']);tabs.push(['late','Delayed receipts'],['deps','Receipt dependencies']);
   if(!tabs.some(t=>t[0]===F.dash))F.dash='sales';
   const act=activeJobs().filter(j=>!isOverhead(j)&&matchCC(j)),T=totals(act);
-  const waiting=act.filter(j=>!costingState(j).done).length,delayed=act.filter(j=>scheduleState(j).label==='Delayed').length;
+  const waiting=act.filter(j=>!costingState(j).done).length,delayed=act.filter(j=>scheduleState(j).label==='Delayed').length,overrides=act.filter(j=>!!installOverrideActive(j));
   const pend=sum(reqsSorted(),r=>reqSummary(r).pending),od=act.flatMap(openReceipts).filter(x=>x.due&&x.due<today());
   const kpis=[
-    [`Open jobs${F.chan!=='all'||F.cat!=='all'?' (filtered)':''}`,act.length,`${waiting} waiting costing · ${delayed} delayed`,'gold',go2('jobs')],
+    [`Open jobs${F.chan!=='all'||F.cat!=='all'?' (filtered)':''}`,act.length,`${waiting} waiting costing · ${delayed} delayed${overrides.length?` · ${overrides.length} install override`:''}`,'gold',go2('jobs'),overrides.length?'neg':''],
     [`To receive from clients (${CUR()})`,f(T.receivable),`${f(sum(od,x=>x.amount))} ${CUR()} overdue`,'',go2('home','deps'),od.length?'neg':''],
     seesCost()?[`To pay (all jobs, ${CUR()})`,f(totals(jobsSorted()).payable),`${f(pend)} ${CUR()} requested, not paid`,'pay',go2('requests'),'due']:null,
     seesCost()?[`GP, costed open jobs (${CUR()})`,f(T.gp),T.gpNet?(T.gp/T.gpNet*100).toFixed(1)+'% of Net Sales (ex VAT)':'','net',go2('summary')]:null
   ];
-  return subtabs('dash',F.dash,tabs)+kpiGrid(kpis)+`<div class="toolbar"><div class="filter-group">${chanSelect()}${catSelect()}${periodSelect()}</div></div>`+({sales:dSales,delay:dDelay,jobs:dJobs,late:dLate,deps:dDeps})[F.dash]();
+  const ovBanner=overrides.length?`<div class="alert red" style="margin:10px 0"><b>CRITICAL — Installation Override without Client Receipt (${overrides.length}):</b> ${overrides.map(j=>`${jobLink(j.job)} (${esc(j.cust)} — ${esc(installOverrideActive(j).reason)})`).join(' · ')}</div>`:'';
+  return subtabs('dash',F.dash,tabs)+kpiGrid(kpis)+ovBanner+`<div class="toolbar"><div class="filter-group">${chanSelect()}${catSelect()}${periodSelect()}</div></div>`+({sales:dSales,delay:dDelay,jobs:dJobs,late:dLate,deps:dDeps})[F.dash]();
 }
 const dashJobs=()=>saleJobs().filter(j=>!j.closed&&inRange(startDate(j))&&matchCC(j)).sort((a,b)=>String(startDate(b)||'').localeCompare(String(startDate(a)||'')));
 function dDelay(){
@@ -110,11 +118,11 @@ function dSales(){
   const base=dashJobs();
   const pills=`<div class="status-pills" role="tablist" aria-label="Filter jobs by status">${DASH_STATUS_TABS.map(([k,lbl,fn])=>{
     const n=base.filter(fn).length;
-    return `<button type="button" class="status-pill${F.dashStatus===k?' on':''}${k==='__delayed'||k==='On Hold'?' warn':''}" data-act="dashStat" data-k="${esc(k)}">${esc(lbl)} <span class="sp-n">${n}</span></button>`;
+    return `<button type="button" class="status-pill${F.dashStatus===k?' on':''}${k==='__delayed'||k==='__override'||k==='On Hold'?' warn':''}" data-act="dashStat" data-k="${esc(k)}">${esc(lbl)} <span class="sp-n">${n}</span></button>`;
   }).join('')}</div>`;
   const activeTab=DASH_STATUS_TABS.find(t=>t[0]===F.dashStatus)||DASH_STATUS_TABS[0];
   const js=base.filter(activeTab[2]);
-  const row=j=>{const c=jobCalc(j);return `<tr class="click" data-job="${esc(j.job)}">${jobSub(j)}<td>${catChip(j)} ${chanChip(j)}${j.items?.length?`<div class="by">${esc(itemsSummaryText(j.items))}</div>`:''}</td><td>${dt(startDate(j))}</td><td class="n">${f(c.sale)}</td><td class="n">${f(c.net)}</td><td>${costChip(j)}</td><td>${quickStatusSel(j)}</td><td>${quickRemarkInput(j)}</td><td>${schedChip(j)}</td></tr>`};
+  const row=j=>{const c=jobCalc(j),ov=installOverrideActive(j);return `<tr class="click${ov?' late':''}" data-job="${esc(j.job)}">${jobSub(j)}<td>${catChip(j)} ${chanChip(j)}${j.items?.length?`<div class="by">${esc(itemsSummaryText(j.items))}</div>`:''}</td><td>${dt(startDate(j))}</td><td class="n">${f(c.sale)}</td><td class="n">${f(c.net)}</td><td>${costChip(j)}</td><td>${quickStatusSel(j)}${ov?`<div style="margin-top:3px">${chip('CRITICAL: No Receipt Override','crit')}</div>`:''}</td><td>${quickRemarkInput(j)}</td><td>${schedChip(j)}</td></tr>`};
   const keys=j=>{const c=jobCalc(j);return [j.job,j.cust,`${categoryOf(j)} ${channelLabel(j)}`,startDate(j)||null,c.sale,c.net,costingState(j).label,effectiveStatus(j),j.implRemarks||j.progress||null,scheduleState(j).label]};
   const tots=[['Total, costed jobs',js.filter(isCosted)],['Awaiting costing (not in total)',js.filter(j=>!isCosted(j))]].map(([l,g],i)=>!i||g.length?`<tr class="tot"><td colspan="4">${l} (${g.length}) · ${CUR()}</td><td class="n">${f(sum(g,j=>jobCalc(j).sale))}</td><td class="n">${f(sum(g,j=>jobCalc(j).net))}</td><td colspan="4"></td></tr>`:'').join('');
   return pills+`<p class="note">Update <b>Status</b> or <b>Remarks</b> directly here without opening the job form. Typing keywords like <i>on hold, painting, delivered, installed</i> in Remarks updates status automatically.</p>`+pagedTbl('dSales',['Job','Customer','Channel &amp; Category','Start date',[`Sale incl. VAT (${CUR()})`,'n'],[`Net Sales (${CUR()})`,'n'],'Cost status','Status (inline)','Remarks (inline)','Schedule'],js,keys,row,tots,'No jobs match these filters.');
@@ -122,7 +130,7 @@ function dSales(){
 function dJobs(){
   const js=dashJobs(),T=totals(js),paidIn=list('payments').filter(p=>inRange(p.date||dayOf(p.at)));
   const reqOf=j=>sum(linesOf(j.job),x=>openReq(x._id));
-  const row=j=>{const c=jobCalc(j),s=scheduleState(j),rq=reqOf(j);return `<tr class="click" data-job="${esc(j.job)}"><td><b>${esc(j.job)}</b></td><td>${esc(j.cust)}<div class="by">${esc(categoryOf(j))} · ${esc(channelLabel(j))}</div></td><td>${quickStatusSel(j)}</td><td class="n">${f(c.net)}</td><td class="n">${c.pending?'—':f(c.total)}${c.variance>0?`<div class="by">−${f(c.variance)} var</div>`:''}</td><td class="n">${f(c.paid)}</td><td class="n">${c.pending?'—':f(c.payable)}</td><td class="n">${rq?f(rq):''}</td><td>${s.reasons.map(r=>chip(esc(r),s.cls)).join(' ')}</td><td class="n">${c.gp===null?'—':fs(c.gp)}</td><td class="n">${c.gpPct===null?'':(c.gpPct*100).toFixed(1)+'%'}</td></tr>`};
+  const row=j=>{const c=jobCalc(j),s=scheduleState(j),rq=reqOf(j),ov=installOverrideActive(j);return `<tr class="click${ov?' late':''}" data-job="${esc(j.job)}"><td><b>${esc(j.job)}</b></td><td>${esc(j.cust)}<div class="by">${esc(categoryOf(j))} · ${esc(channelLabel(j))}</div></td><td>${quickStatusSel(j)}${ov?`<div style="margin-top:3px">${chip('CRITICAL: No Receipt Override','crit')}</div>`:''}</td><td class="n">${f(c.net)}</td><td class="n">${c.pending?'—':f(c.total)}${c.variance>0?`<div class="by">−${f(c.variance)} var</div>`:''}</td><td class="n">${f(c.paid)}</td><td class="n">${c.pending?'—':f(c.payable)}</td><td class="n">${rq?f(rq):''}</td><td>${s.reasons.map(r=>chip(esc(r),s.cls)).join(' ')}</td><td class="n">${c.gp===null?'—':fs(c.gp)}</td><td class="n">${c.gpPct===null?'':(c.gpPct*100).toFixed(1)+'%'}</td></tr>`};
   const keys=j=>{const c=jobCalc(j);return [j.job,j.cust,effectiveStatus(j),c.net,c.pending?null:c.total,c.paid,c.pending?null:c.payable,reqOf(j)||null,scheduleState(j).reasons.join(' ')||null,c.gp,c.gpPct]};
   const tot=`<tr class="tot"><td colspan="3">Total (${CUR()})</td><td class="n">${f(T.net)}</td><td class="n">${f(T.total)}</td><td class="n">${f(T.paid)}</td><td class="n">${f(T.payable)}</td><td></td><td></td><td class="n">${f(T.gp)}</td><td class="n">${T.gpNet?(T.gp/T.gpNet*100).toFixed(1)+'%':''}</td></tr>`;
   return (F.from||F.to?`<p class="note">Jobs started in this range are listed. All payments dated in this range: <b>${f(sum(paidIn,p=>p.amount))} ${CUR()}</b>.</p>`:'')+pagedTbl('dJobs',['Job','Customer','Status',[`Net Sales (${CUR()})`,'n'],[`Cost VAT incl. (${CUR()})`,'n'],[`Paid (${CUR()})`,'n'],[`Payable (${CUR()})`,'n'],[`Requested (${CUR()})`,'n'],'Issues',[`GP (${CUR()})`,'n'],['GP %','n']],js,keys,row,tot,'No jobs in this date range.')+`<p class="note">Net Sales = Sale ÷ ${vatFactor().toFixed(2)} (${vatRatePct()}% VAT). GP = Net Sales − Cost (VAT inclusive). All amounts in ${CUR()}.</p>`;
@@ -460,9 +468,9 @@ function vJob(id){
   const j=S.jobs[id];if(!j)return '<h1>Job not found</h1><p><a href="#jobs">Back to jobs</a></p>';
   const c=jobCalc(j),cs=linesOf(id),cost=costingState(j),d=deliveryState(j),g=installGate(j),stage=stageName(j),open=openReceipts(j),sched=scheduleState(j);
   const sc=seesCost(),canCost=can('cost')&&!j.closed,canStage=can('stage')&&!j.closed,drs=j.drawings||[],canDraw=(can('sale')||can('cost')||can('stage'))&&!j.closed;
-  const tally=dec(j.tallyCogs),diff=tally!==null&&c.budgetTotal>0?r3(tally-c.total):null;
+  const tally=dec(j.tallyCogs),diff=tally!==null&&c.budgetTotal>0?r3(tally-c.total):null,ov=installOverrideActive(j);
   let h=`<p><a href="#jobs">← Jobs</a></p><h1>${isOverhead(j)?'General Cost':`${esc(j.job)} · ${esc(j.cust)}`}</h1>
-  <div class="bar">${catChip(j)} ${chanChip(j)} ${quickStatusSel(j)} ${sched.reasons.length?chip(sched.label,sched.cls)+sched.reasons.map(r=>chip(esc(r),sched.cls)).join(''):chip(sched.label,sched.cls)} ${drawingsBtn(j)}
+  <div class="bar">${catChip(j)} ${chanChip(j)} ${quickStatusSel(j)} ${ov?chip('CRITICAL: Install Override (No Receipt)','crit'):''} ${sched.reasons.length?chip(sched.label,sched.cls)+sched.reasons.map(r=>chip(esc(r),sched.cls)).join(''):chip(sched.label,sched.cls)} ${drawingsBtn(j)}
   ${can('sale')&&j.bookedAt&&!j.closed&&(!cost.done&&!cost.recost||isAdmin())?'<button type="button" class="small ghost" data-act="editSale">Edit sale</button>':''}
   ${isOwner&&isAdmin()&&!isOverhead(j)?'<button type="button" class="small danger" data-act="delSale">Delete sale</button>':''}</div>
   <p class="lead">${[j.loc,j.phone,j.desc,j.progress].filter(Boolean).map(esc).join(' · ')}</p>
@@ -492,7 +500,7 @@ function vJob(id){
   ${step('Fabrication',fb.state==='done',fb.state==='late',prodText(fb),prodBtn('fab',fb))}
   ${step('Painting / Coating',pt.state==='done',pt.state==='late',prodText(pt),prodBtn('paint',pt))}
   ${step('Delivery',!!d.done,d.late&&d.from!=='sheet',d.done?'Delivered '+dt(d.done):`${d.unlocked?'Ready to deliver':'Waiting for fabrication/painting payments or a delivery date'}${d.planned?'<br>Planned '+dt(d.planned):''}`,d.done?(!j.installedAt?undo('deliveredAt'):''):canStage?`<button type="button" class="small" data-act="doneStage" data-k="deliveredAt" ${d.unlocked?'':'disabled'}>Mark delivered</button>`:'')}
-  ${step('Installation',!!j.installedAt,false,j.installedAt?'Installed '+dt(j.installedAt):!g.tagged?'Sales has not tagged the payment stages':!g.missing.length&&g.untagged.length?'Sales to tag every unpaid stage':g.ok?'Client receipts in':`Waiting client receipt ${f(sum(g.missing,x=>x.amount))}`,j.installedAt?undo('installedAt'):canStage&&j.deliveredAt?`<button type="button" class="small" data-act="doneStage" data-k="installedAt" ${g.ok?'':'disabled'}>Mark installed</button>`:'')}
+  ${step('Installation',!!j.installedAt&&!ov,!!j.installedAt&&!!ov,j.installedAt?`Installed ${dt(j.installedAt)}${ov?` · CRITICAL override (${esc(ov.reason)})`:''}`:!g.tagged?'Sales has not tagged the payment stages':!g.missing.length&&g.untagged.length?'Sales to tag every unpaid stage':g.ok?'Client receipts in':`Waiting client receipt ${f(sum(g.missing,x=>x.amount))}`,j.installedAt?undo('installedAt'):canStage&&j.deliveredAt?(g.ok?`<button type="button" class="small" data-act="doneStage" data-k="installedAt">Mark installed</button>`:`<button type="button" class="small danger" data-act="doneStage" data-k="installedAt" data-override="1">Override &amp; mark installed</button>`):'')}
   ${step('Closure',!!j.closed,false,j.closed?`Closed ${dt(j.closedAt)}`:open.length?`${f(sum(open,x=>x.amount))} still to receive`:'All client receipts in',j.closed?(isAdmin()?'<button type="button" class="small ghost" data-act="reopen">Reopen</button>':''):(isAdmin()||can('receipt'))&&j.installedAt&&!open.length?'<button type="button" class="small" data-act="closeJob">Close job</button>':isAdmin()?'<button type="button" class="small ghost" data-act="closeJob">Force close</button>':'')}
   </div>`;
 
@@ -726,22 +734,24 @@ function cashJobRows(){
   },[]);
 }
 function crmCashTotals(rows){
+  const filtered=F.chan!=='all'||F.cat!=='all';
   const T={sale:r3(sum(rows,r=>r.c.sale)),net:r3(sum(rows,r=>r.c.net)),received:r3(sum(rows,r=>r.c.received)),receivable:r3(sum(rows,r=>r.c.receivable)),paid:r3(sum(rows,r=>r.c.paid)),payable:r3(sum(rows,r=>r.c.payable))};
   const saleCount=rows.filter(r=>!r.oh&&r.c.sale>0).length;
   const od=r3(sum(rows.filter(r=>!r.oh).flatMap(r=>openReceipts(r.j)).filter(x=>x.due&&x.due<today()),x=>x.amount));
   const pend=r3(sum(rows.flatMap(r=>linesOf(r.j.job)),c=>openReq(c._id)));
-  const open=openingCash(),actualCash=r3((open||0)+T.received-T.paid),projectedCash=r3(actualCash+T.receivable-T.payable);
-  return {T,saleCount,od,pend,open,actualCash,projectedCash};
+  const open=openingCash(),baseOpen=filtered?0:(open||0),actualCash=r3(baseOpen+T.received-T.paid),projectedCash=r3(actualCash+T.receivable-T.payable);
+  return {T,saleCount,od,pend,open,baseOpen,filtered,actualCash,projectedCash};
 }
 function crmCashMovements(rows){
+  const filtered=F.chan!=='all'||F.cat!=='all';
   const jobSet=new Set(rows.map(r=>r.j.job)),mv=[];
   for(const s of list('stages')){const amt=num(s.receivedAmt);if(amt<=0||!jobSet.has(s.job))continue;const d=s.receivedDate||dayOf(s.at)||'';if(!inRange(d))continue;
     const j=S.jobs[s.job];mv.push({date:d,ord:0,job:s.job,text:`${j?.cust?j.cust+' · ':''}${s.stage||'Client receipt'}${s.cashbookName?' · '+s.cashbookName:''}${s.receivedByName?' · by '+s.receivedByName:''}`,in:r3(amt),out:0})}
   for(const p of list('payments')){const amt=num(p.amount);if(amt<=0||!jobSet.has(p.job))continue;const d=p.date||dayOf(p.at)||'';if(!inRange(d))continue;
     mv.push({date:d,ord:1,job:p.job,text:`${p.supplier?p.supplier+' · ':''}${p.desc||'Payment'}${p.requestId?' ('+p.requestId+')':''}${p.cashbookName?' · '+p.cashbookName:''}${p.paidByName?' · by '+p.paidByName:''}`,in:0,out:r3(amt)})}
   mv.sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||a.ord-b.ord);
-  const open=openingCash();let bal=open||0;
-  return {rows:mv.map(r=>{bal=r3(bal+r.in-r.out);return {...r,bal}}),open,close:bal};
+  const open=openingCash(),baseOpen=filtered?0:(open||0);let bal=baseOpen;
+  return {rows:mv.map(r=>{bal=r3(bal+r.in-r.out);return {...r,bal}}),open,baseOpen,filtered,close:bal};
 }
 function vCash(){
   if(!hasOpt('viewCash')||!seesCost())return '<p class="lead">Not available for your role.</p>';
@@ -749,48 +759,49 @@ function vCash(){
   const cashTabs=[['forecast','Daily Rolling Forecast'],['buckets','Forecast Summary (Buckets)'],['jobs','Job Cash Flow (CRM)'],['ledger','Actual Movements']];
   if(!cashTabs.some(t=>t[0]===F.cashTab))F.cashTab='forecast';
   if(F.cashTab==='forecast'||F.cashTab==='buckets'){
-    const L=cashForecast(F.overdue==='yes',F.includeUnreq==='yes',Number(F.horizon)||60);
+    const L=cashForecast(F.overdue==='yes',F.includeUnreq==='yes',Number(F.horizon)||60,{chan:F.chan,cat:F.cat});
     const maxBar=Math.max(1,...L.buckets.map(b=>Math.max(b.inAmt,b.outAmt)));
+    const startRow=L.filtered?'Segment start (filtered · excl. company opening cash)':`Opening cash${open===null?' (not entered, shown as 0)':''}`;
     const inner=F.cashTab==='buckets'
       ?`<h2>Predicted Cash Flow Summary (${Number(F.horizon)>60?'Monthly':'Weekly'} Buckets)</h2>`
         +tbl(['Period',[`Predicted In (${cur})`,'n'],[`Predicted Out (${cur})`,'n'],'In vs Out',[`Net (${cur})`,'n'],[`Ending Balance (${cur})`,'n']],
           L.buckets.map(b=>`<tr><td><b>${esc(b.label)}</b></td><td class="n pos">${f(b.inAmt)}</td><td class="n neg">${f(b.outAmt)}</td><td><div class="bar-mini"><i class="in" style="width:${Math.round(b.inAmt/maxBar*100)}%"></i></div><div class="bar-mini"><i class="out" style="width:${Math.round(b.outAmt/maxBar*100)}%"></i></div></td><td class="n">${fs(b.net)}</td><td class="n"><b>${fs(b.endBal)}</b></td></tr>`).join(''),'data-nosort')
       :`<h2>Daily Rolling Forecast</h2>`
         +tbl(['Date','Type','Job','Item',[`In (${cur})`,'n'],[`Out (${cur})`,'n'],[`Running Balance (${cur})`,'n']],
-          `<tr class="sub"><td>${dt(today())}</td><td></td><td></td><td>Opening cash${open===null?' (not entered, shown as 0)':''}</td><td></td><td></td><td class="n">${f(open||0)}</td></tr>`
+          `<tr class="sub"><td>${dt(today())}</td><td></td><td></td><td>${startRow}</td><td></td><td></td><td class="n">${f(L.open)}</td></tr>`
           +(L.rows.map(r=>`<tr><td>${dt(r.date)}</td><td>${chip(r.kind,r.in?'ok':r.kind==='Request'?'purple':'amber')}</td><td>${jobLink(r.job)}</td><td>${esc(r.text)}</td><td class="n pos">${r.in?f(r.in):''}</td><td class="n neg">${r.out?f(r.out):''}</td><td class="n">${fs(r.bal)}</td></tr>`).join('')||empty(7,'No scheduled cash flows inside this horizon.')),'data-nosort');
-    return `<p class="lead">Rolling &amp; predicted cash flow to <b>${dt(L.end)}</b> (${cur}). Pending payment requests are placed 1 day after request; unrequested payables by due/delivery date. Overdue client receipts and undated items are tracked separately.</p>
+    return `<p class="lead">Rolling &amp; predicted cash flow to <b>${dt(L.end)}</b> (${cur})${L.filtered?' — <b>filtered segment</b> (starting from 0; company opening cash &amp; general overhead excluded)':''}. Pending payment requests are placed 1 day after request; unrequested payables by due/delivery date. Overdue client receipts and undated items are tracked separately.</p>
     ${subtabs('cashTab',F.cashTab,cashTabs)}
     <div class="kpis">
-      <div class="kpi"><span>Opening cash today (${cur})</span>${can('cash')?`<form id="cashform"><input name="amount" inputmode="decimal" value="${esc(open??'')}" placeholder="Type amount" style="width:100%"><button class="small" style="margin-top:6px">Save</button></form>`:`<div class="big">${f(open)}</div>`}</div>
+      ${L.filtered?`<div class="kpi"><span>Segment start (${cur})</span><div class="big">${f(0)}</div><span>Filtered · excl. opening cash</span></div>`:`<div class="kpi"><span>Opening cash today (${cur})</span>${can('cash')?`<form id="cashform"><input name="amount" inputmode="decimal" value="${esc(open??'')}" placeholder="Type amount" style="width:100%"><button class="small" style="margin-top:6px">Save</button></form>`:`<div class="big">${f(open)}</div>`}</div>`}
       <div class="kpi"><span>+ Predicted inflows (${cur})</span><div class="big pos">${f(L.totalIn)}</div><span>Next ${F.horizon} days</span></div>
       <div class="kpi"><span>− Predicted outflows (${cur})</span><div class="big neg">${f(L.totalOut)}</div><span>Next ${F.horizon} days</span></div>
-      <div class="kpi"><span>Lowest predicted balance (${cur})</span><div class="big ${L.low<0?'neg':''}">${f(L.low)}</div><span>on ${dt(L.lowDate)}</span></div>
-      <div class="kpi net"><span>Closing predicted balance (${cur})</span><div class="big">${f(L.close)}</div><span>${dt(L.end)}</span></div>
+      <div class="kpi"><span>${L.filtered?'Lowest segment net':'Lowest predicted balance'} (${cur})</span><div class="big ${L.low<0?'neg':''}">${f(L.low)}</div><span>on ${dt(L.lowDate)}</span></div>
+      <div class="kpi net"><span>${L.filtered?'Predicted segment net':'Closing predicted balance'} (${cur})</span><div class="big">${f(L.close)}</div><span>${dt(L.end)}</span></div>
     </div>
     <div class="toolbar">
-      <div class="filter-group">${seg('horizon',F.horizon,[['30','30d'],['60','60d'],['90','90d'],['180','180d']])}<label>Overdue receipts (${f(sum(L.overdue,x=>x.in))}) ${seg('overdue',F.overdue,[['no','Exclude'],['yes','Today']])}</label><label>Unrequested costs ${seg('includeUnreq',F.includeUnreq,[['yes','Include'],['no','Requests only']])}</label></div>
+      <div class="filter-group">${chanSelect()}${catSelect()}${seg('horizon',F.horizon,[['30','30d'],['60','60d'],['90','90d'],['180','180d']])}<label>Overdue receipts (${f(sum(L.overdue,x=>x.in))}) ${seg('overdue',F.overdue,[['no','Exclude'],['yes','Today']])}</label><label>Unrequested costs ${seg('includeUnreq',F.includeUnreq,[['yes','Include'],['no','Requests only']])}</label></div>
     </div>
     ${inner}
     <p class="note">Excluded from forecast: <b>${f(sum(L.undated,x=>x.in))} ${cur}</b> undated receipts${F.overdue==='no'?`, <b>${f(sum(L.overdue,x=>x.in))} ${cur}</b> overdue receipts`:''}, and items after ${dt(L.end)} (in ${f(sum(L.later,x=>x.in))}, out ${f(sum(L.later,x=>x.out))}).</p>`;
   }
-  const rows=cashJobRows(),{T,saleCount,od,pend,actualCash,projectedCash}=crmCashTotals(rows);
+  const rows=cashJobRows(),{T,saleCount,od,pend,filtered,actualCash,projectedCash}=crmCashTotals(rows);
   const body=F.cashTab==='ledger'
     ?(()=>{const M=crmCashMovements(rows),pg=pageSlice('cashLedger',M.rows);return tbl(['Date','Job','Item',[`In (${cur})`,'n'],[`Out (${cur})`,'n'],[`Balance (${cur})`,'n']],
-      `<tr class="sub"><td></td><td></td><td>${pg.rows[0]===M.rows[0]?`Opening cash${open===null?' (not entered, shown as 0)':''}`:'Brought forward'}</td><td></td><td></td><td class="n">${fs(pg.rows[0]===M.rows[0]?open||0:r3(pg.rows[0].bal-(pg.rows[0].in||0)+(pg.rows[0].out||0)))}</td></tr>`
+      `<tr class="sub"><td></td><td></td><td>${pg.rows[0]===M.rows[0]?(M.filtered?'Segment start (filtered · excl. company opening cash)':`Opening cash${open===null?' (not entered, shown as 0)':''}`):'Brought forward'}</td><td></td><td></td><td class="n">${fs(pg.rows[0]===M.rows[0]?M.baseOpen:r3(pg.rows[0].bal-(pg.rows[0].in||0)+(pg.rows[0].out||0)))}</td></tr>`
       +(pg.rows.map(r=>`<tr><td>${dt(r.date)||'—'}</td><td>${jobLink(r.job)}</td><td>${esc(r.text)}</td><td class="n pos">${r.in?f(r.in):''}</td><td class="n neg">${r.out?f(r.out):''}</td><td class="n">${fs(r.bal)}</td></tr>`).join('')||empty(6,'No recorded client receipts or supplier payments match these filters.')),'data-nosort')+pg.pager})()
     :(()=>{const pg=pageSlice('cash',rows,({j,c,oh,netCash})=>[j.job,j.cust||'',oh?'Overhead':effectiveStatus(j),c.sale,c.received,c.receivable,c.paid,c.payable,netCash]);return tbl(['Job','Customer','Status',[`Sale incl. VAT (${cur})`,'n'],[`Received (${cur})`,'n'],[`Receivable (${cur})`,'n'],[`Paid (${cur})`,'n'],[`Payable (${cur})`,'n'],[`Net cash (${cur})`,'n']],
       (pg.rows.map(({j,c,oh,netCash})=>`<tr class="click" data-job="${esc(j.job)}"><td><b>${esc(j.job)}</b></td><td>${esc(j.cust)}${!oh?`<div class="by">${esc(categoryOf(j))} · ${esc(channelLabel(j))}</div>`:''}</td><td>${oh?'Overhead':statusChip(effectiveStatus(j))}</td><td class="n">${f(c.sale)}</td><td class="n pos">${f(c.received)}</td><td class="n">${f(c.receivable)}</td><td class="n neg">${f(c.paid)}</td><td class="n">${f(c.payable)}</td><td class="n">${fs(netCash)}</td></tr>`).join('')||empty(9,'No jobs match these filters.'))
       +(rows.length?`<tr class="tot stick"><td colspan="3">Total (${rows.length}) · ${cur}</td><td class="n">${f(T.sale)}</td><td class="n">${f(T.received)}</td><td class="n">${f(T.receivable)}</td><td class="n">${f(T.paid)}</td><td class="n">${f(T.payable)}</td><td class="n">${fs(r3(T.received-T.paid))}</td></tr>`:''),'data-paged="cash"')+pg.pager})();
-  return `<p class="lead">Live CRM cash flow (${cur}) across recorded sales, receipts, payables, and cash movements.</p>
+  return `<p class="lead">Live CRM cash flow (${cur}) across recorded sales, receipts, payables, and cash movements${filtered?' — <b>filtered segment</b> (starting from 0; company opening cash &amp; general overhead excluded)':''}.</p>
   ${subtabs('cashTab',F.cashTab,cashTabs)}
-  <div class="kpis"><div class="kpi"><span>Opening cash (${cur})</span>${can('cash')?`<form id="cashform"><input name="amount" inputmode="decimal" value="${esc(open??'')}" placeholder="Type amount" style="width:100%"><button class="small" style="margin-top:6px">Save</button></form>`:`<div class="big">${f(open)}</div>`}</div>
+  <div class="kpis">${filtered?`<div class="kpi"><span>Segment start (${cur})</span><div class="big">${f(0)}</div><span>Filtered · excl. opening cash</span></div>`:`<div class="kpi"><span>Opening cash (${cur})</span>${can('cash')?`<form id="cashform"><input name="amount" inputmode="decimal" value="${esc(open??'')}" placeholder="Type amount" style="width:100%"><button class="small" style="margin-top:6px">Save</button></form>`:`<div class="big">${f(open)}</div>`}</div>`}
   <div class="kpi"><span>Sales incl. VAT (${cur})</span><div class="big">${f(T.sale)}</div><span>${saleCount} job(s)</span></div>
   <div class="kpi"><span>Received (${cur})</span><div class="big pos">${f(T.received)}</div><span>Collected in CRM</span></div>
   <div class="kpi"><span>Receivable (${cur})</span><div class="big">${f(T.receivable)}</div><span${od>0?' class="neg"':''}>${od>0?`${f(od)} ${cur} overdue`:'Still to collect'}</span></div>
   <div class="kpi"><span>Paid (${cur})</span><div class="big neg">${f(T.paid)}</div><span>Payments made</span></div>
   <div class="kpi"><span>Payable (${cur})</span><div class="big neg">${f(T.payable)}</div><span>${f(pend)} ${cur} requested</span></div>
-  <div class="kpi net"><span>Net CRM cash (${cur})</span><div class="big">${f(actualCash)}</div><span>Projected: ${f(projectedCash)} ${cur}</span></div></div>
+  <div class="kpi net"><span>${filtered?`Net segment cash (${cur})`:`Net CRM cash (${cur})`}</span><div class="big">${f(actualCash)}</div><span>Projected: ${f(projectedCash)} ${cur}</span></div></div>
   <div class="toolbar">${seg('cashStat',F.cashStat,[['all','All jobs'],['open','Open jobs'],['closed','Closed']])}<div class="filter-group">${chanSelect()}${catSelect()}${periodSelect()}</div></div>`+body;
 }
 

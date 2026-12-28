@@ -24,11 +24,12 @@ JOB_STATUSES = {
 }
 
 STATUS_UPDATE_FIELDS = {'jobStatus', 'jobStatusAt', 'implRemarks', 'statusLog'}
+INSTALL_OVERRIDE_FIELDS = {'installOverride', 'installOverrideAt', 'installOverrideById', 'installOverrideByName', 'installOverrideReason'}
 SALES_JOB = {'cust', 'phone', 'loc', 'desc', 'sale', 'tally', 'saleChannel', 'jobCategory', 'items', 'drawings'} | STATUS_UPDATE_FIELDS | STAMPS
 SALES_BOOKING = SALES_JOB | {'job', 'group', 'status', 'statusManual', 'progress', 'costingPending', 'crmOnly', 'bookedAt', 'bookedById'}
 IMPL_JOB = {'costingPending', 'costingDoneAt', 'costingById', 'recostAt', 'firstCostedAt', 'costRevs',
             'deliveryDate', 'fabDays', 'paintDays', 'fabDoneAt', 'paintDoneAt',
-            'deliveredAt', 'deliveredManual', 'installedAt', 'startOn', 'drawings', 'materialOrderedAt'} | STATUS_UPDATE_FIELDS
+            'deliveredAt', 'deliveredManual', 'installedAt', 'startOn', 'drawings', 'materialOrderedAt'} | STATUS_UPDATE_FIELDS | INSTALL_OVERRIDE_FIELDS
 IMPL_CLOSED_JOB = {'deliveryDate', 'startOn', 'deliveredAt', 'deliveredManual', 'implRemarks', 'statusLog'}
 ACCOUNTS_STAGE = {'receivedAmt', 'receivedDate', 'tallyMiss', 'cashbookId', 'cashbookName', 'receivedByName'} | STAMPS
 VARIANCE_COST_FIELDS = {'varianceBooked', 'varianceAt', 'varianceById'}
@@ -183,6 +184,40 @@ def cost_element(cost):
     return 'paint' if cat in PAINT_CATS else 'other' if cat in OTHER_CATS else 'fab'
 
 
+def pending_receipts_for_job(store, job_id):
+    return [r for r in store.collection('receipts').values() if r.get('job') == job_id and r.get('status') == 'pending']
+
+
+def pending_receipt_sum_for_stage(store, stage_id, exclude_id=None):
+    return sum(
+        num(r.get('amount'))
+        for rid, r in store.collection('receipts').items()
+        if rid != exclude_id and r.get('stageId') == stage_id and r.get('status') == 'pending'
+    )
+
+
+def check_receipt_hygiene(store, coll, doc_id, old, new):
+    if coll == 'jobs' and new is not None:
+        if new.get('closed') and not (old or {}).get('closed') and pending_receipts_for_job(store, doc_id):
+            return 'Approve or reject pending receipts before closing this job'
+        if new.get('jobStatus') == 'Completed' and not new.get('closed') and new.get('jobStatus') != (old or {}).get('jobStatus'):
+            return 'Use Close Job after installation and receipts to mark a job Completed'
+    if coll == 'receipts' and new is not None:
+        if old is None or new.get('status') == 'approved':
+            job = store.get(f"jobs/{new.get('job')}") if new.get('job') else None
+            if job and job.get('closed'):
+                return 'Cannot post or approve a receipt on a closed job'
+        if old is None and new.get('stageId'):
+            stage = store.get(f"stages/{new.get('stageId')}")
+            if stage:
+                open_bal = max(0.0, num(stage.get('amount')) - num(stage.get('receivedAmt')))
+                pend_amt = pending_receipt_sum_for_stage(store, new.get('stageId'), exclude_id=doc_id)
+                avail = max(0.0, open_bal - pend_amt)
+                if num(new.get('amount')) > avail + EPS:
+                    return 'Pending receipt(s) already posted on this stage — approve or reject them first' if pend_amt > EPS else 'More than the open stage balance'
+    return None
+
+
 def check(store, user_id, role, coll, doc_id, old, new):
     deleting = new is None
     if coll == 'members':
@@ -193,6 +228,9 @@ def check(store, user_id, role, coll, doc_id, old, new):
         if coll == 'jobs' and old is None and not deleting and doc_id != 'GEN':
             if store.job_exists_ci(doc_id) or (new.get('job') and store.job_exists_ci(str(new['job']))):
                 return 'Sales / Job number already exists. Duplicate sales numbers are not allowed.'
+        hyg = check_receipt_hygiene(store, coll, doc_id, old, new)
+        if hyg:
+            return hyg
         return None
     if coll == 'log':
         return None if old is None and not deleting else 'The activity log cannot be changed'
@@ -306,6 +344,9 @@ def check_job(store, role, job_id, old, new):
             return err
     if 'jobStatus' in diff and new.get('jobStatus') not in (None, '') and new.get('jobStatus') not in JOB_STATUSES:
         return 'Invalid job status'
+    hyg = check_receipt_hygiene(store, 'jobs', job_id, old, new)
+    if hyg:
+        return hyg
     if old is None:
         if not has_opt(store, role, 'sale'):
             return 'Not allowed: Sale booking permission required'
@@ -330,6 +371,8 @@ def check_job(store, role, job_id, old, new):
         allowed |= {'statusLog'}
     if has_opt(store, role, 'receipt'):
         allowed |= {'tally', 'closed', 'status', 'statusManual', 'closedAt', 'closedById', 'statusLog'}
+        if new.get('closed'):
+            allowed |= {'jobStatus', 'jobStatusAt'}
     if not allowed or diff - allowed:
         if diff & SALES_JOB and old.get('costingDoneAt') and has_opt(store, role, 'sale'):
             return 'The sale is locked once costing is submitted: ask Admin'
@@ -352,10 +395,15 @@ def check_job(store, role, job_id, old, new):
     if not old.get('closed'):
         if 'deliveredAt' in diff and new.get('deliveredAt') and not delivery_unlocked(store, job_id, new):
             return 'Delivery needs the lines paid or a committed delivery date'
-        if 'installedAt' in diff and new.get('installedAt'):
-            if not new.get('deliveredAt'):
-                return 'Mark the delivery first'
+        if 'jobStatus' in diff and new.get('jobStatus') in ('In Installation', 'Installed / Handover'):
             if not install_allowed(store, job_id, old):
+                if not (has_opt(store, role, 'stage') and bool(new.get('installOverride'))):
+                    return 'Installation requires client receipts (only Implementation or Admin can override)'
+        if 'installedAt' in diff and new.get('installedAt'):
+            is_override = has_opt(store, role, 'stage') and bool(new.get('installOverride'))
+            if not new.get('deliveredAt') and not is_override:
+                return 'Mark the delivery first'
+            if not install_allowed(store, job_id, old) and not is_override:
                 return 'Installation is waiting for client receipts'
     if 'startOn' in diff and old.get('bookedAt'):
         return 'The start date of a booked job is its booking date'
@@ -604,6 +652,9 @@ def check_receipt(store, role, doc_id, old, new):
     if new.get('postedByRole') != (old or {}).get('postedByRole') \
             and new.get('postedByRole') not in (None, '', 'sales', 'impl', 'accounts', 'admin'):
         return 'Invalid poster role'
+    hyg = check_receipt_hygiene(store, 'receipts', doc_id, old, new)
+    if hyg:
+        return hyg
     open_bal = max(0.0, num(stage.get('amount')) - num(stage.get('receivedAmt')))
     if not can_rec:
         if old is not None:

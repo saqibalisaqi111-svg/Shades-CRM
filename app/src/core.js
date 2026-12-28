@@ -334,7 +334,6 @@ function inferStatusFromRemarks(text){
   const t=String(text||'').trim().toLowerCase();
   if(!t)return '';
   if(/\b(on hold|hold|paused|pending client)\b/.test(t))return 'On Hold';
-  if(/\b(completed|closed|finished all)\b/.test(t))return 'Completed';
   if(/\b(installed|handover|handed over)\b/.test(t))return 'Installed / Handover';
   if(/\b(installing|installation|fixing on site|site work)\b/.test(t))return 'In Installation';
   if(/\b(delivered|dispatched)\b/.test(t))return 'Delivered';
@@ -439,10 +438,21 @@ function stageName(j){
 }
 const needsMaterialOrder=j=>!j.closed&&!isOverhead(j)&&costingState(j).done&&!ix().hasPayOrReq.has(j.job);
 const pendingRecsFor=stageId=>list('receipts').filter(r=>r.stageId===stageId&&r.status==='pending');
+const pendingRecsForJob=jobId=>list('receipts').filter(r=>r.job===jobId&&r.status==='pending');
+const installGateReason=g=>!g.tagged?'payment stages not tagged':g.untagged.length?'unpaid payment stage(s) not tagged':`${f(sum(g.missing,x=>x.amount))} ${CUR()} client receipt missing`;
+function installOverrideActive(j){
+  if(!j||j.closed||isOverhead(j))return null;
+  const st=effectiveStatus(j);
+  if(!(j.installOverride||j.installedAt||st==='In Installation'||st==='Installed / Handover'))return null;
+  const g=installGate(j);if(g.ok)return null;
+  return {reason:installGateReason(g),missingAmt:r3(sum(g.missing,x=>x.amount)),by:j.installOverrideByName||nm(j.installOverrideById,''),at:j.installOverrideAt||j.jobStatusAt||j.installedAt||''};
+}
 function scheduleState(j){
   const cache=ix().sched;if(cache[j.job])return cache[j.job];
   let out;
+  const ov=installOverrideActive(j);
   if(j.closed)out={label:'Closed',cls:'ok',reasons:[]};
+  else if(ov)out={label:'Override (No Receipt)',cls:'red',reasons:[`CRITICAL: Installation overridden without receipt (${ov.reason})`]};
   else if(j.installedAt)out={label:'Installed',cls:'ok',reasons:[]};
   else if(j.deliveredAt)out={label:'Delivered',cls:'ok',reasons:[]};
   else{
@@ -464,7 +474,7 @@ function jobTimeline(j){
   if(j.bookedAt)push(j.bookedAt,'status','Provisional Sale Booked',`Sale ${f(j.sale)} ${CUR()} · ${categoryOf(j)} · ${channelLabel(j)}`,num(j.sale),nm(j.bookedById));
   // Advance & client receipts
   for(const r of list('receipts'))if(r.job===id){
-    const tag=r.status==='pending'?'Pending approval':r.status==='rejected'?'Rejected':'Approved';
+    const tag=r.status==='pending'?'Pending approval':r.status==='rejected'?'Rejected':r.status==='voided'?'Undone / Voided':'Approved';
     const isAdv=/adv/i.test(r.stage||'');
     push(r.approvedAt||r.postedAt||r.date||r.at,'receipt',`${isAdv?'Advance ':''}Receipt (${tag}): ${r.stage||'Stage'}`,[r.cashbookName,r.receivedByName].filter(Boolean).join(' · '),num(r.amount),r.postedByName||nm(r.postedById));
   }
@@ -507,10 +517,12 @@ function jobTimeline(j){
 
 /* ---------- rolling & predicted cash flow ---------- */
 const openingCash=()=>{const v=S.cash.opening?.amount??S.settings.openingCash;return v===null||v===undefined?null:num(v)};
-function cashForecast(includeOverdue,includeUnreq,horizonDays){
+function cashForecast(includeOverdue,includeUnreq,horizonDays,filter){
+  const ch=filter?.chan||'all',cat=filter?.cat||'all',filtered=ch!=='all'||cat!=='all';
+  const matchJob=j=>isOverhead(j)?!filtered:((ch==='all'||channelOf(j)===ch)&&(cat==='all'||categoryOf(j)===cat));
   const T=today(),end=addDays(T,Number(horizonDays)||60),items=[],undated=[],overdue=[];
   for(const j of activeJobs()){
-    if(isOverhead(j))continue;
+    if(isOverhead(j)||!matchJob(j))continue;
     for(const x of openReceipts(j)){
       const e=expectedDate(j,x);
       const it={date:e.date,job:j.job,kind:'Receipt',text:`${j.cust}: ${x.stage}`,in:r3(x.amount),out:0};
@@ -522,6 +534,7 @@ function cashForecast(includeOverdue,includeUnreq,horizonDays){
     }
   }
   for(const j of jobsSorted()){
+    if(!matchJob(j))continue;
     for(const c of linesOf(j.job)){
       for(const x of ix().reqByCost[c._id]||[]){
         const s=lineState(x.r,x.l);if(s.pending<=0.0005)continue;
@@ -538,7 +551,7 @@ function cashForecast(includeOverdue,includeUnreq,horizonDays){
     }
   }
   items.sort((a,b)=>a.date.localeCompare(b.date)||b.out-a.out||b.in-a.in);
-  const open=openingCash()||0;let bal=open,low=bal,lowDate=T;
+  const rawOpen=openingCash(),open=filtered?0:(rawOpen||0);let bal=open,low=bal,lowDate=T;
   const rows=items.filter(i=>i.date<=end).map(i=>{bal=r3(bal+i.in-i.out);if(bal<low){low=bal;lowDate=i.date}return {...i,bal}});
   const later=items.filter(i=>i.date>end);
 
@@ -560,7 +573,7 @@ function cashForecast(includeOverdue,includeUnreq,horizonDays){
       buckets.push({label:`W${w+1}: ${dt(s)} – ${dt(e)}`,inAmt,outAmt,net:r3(inAmt-outAmt),endBal:bBal});
     }
   }
-  return {rows,undated,overdue,later,end,open,totalIn:r3(sum(rows,r=>r.in)),totalOut:r3(sum(rows,r=>r.out)),close:bal,low,lowDate,buckets};
+  return {rows,undated,overdue,later,end,open,rawOpen,filtered,totalIn:r3(sum(rows,r=>r.in)),totalOut:r3(sum(rows,r=>r.out)),close:bal,low,lowDate,buckets};
 }
 
 /* ---------- notices ---------- */
@@ -574,6 +587,8 @@ function alerts(){
     else if(cs.level===2&&!j.deliveredAt)out.push({lvl:'amber',kind:'Costing',text:`${name}: reminder, ${cs.recost?'re-costing':'costing'} not done after ${dur(cs.age)}`,href});
     for(const s of lateSteps(j))if(s.k!=='cost')out.push({lvl:s.over>=s.hours*H?'red':'amber',kind:'Job delay',text:`${name}: ${s.name.toLowerCase()} late by ${dur(s.over)} (limit ${s.hours} h from ${s.from})`,href});
     if(!clock&&needsMaterialOrder(j))out.push({lvl:'red',kind:'Scheduling',text:`${name}: Job Not Scheduled / Material Not Ordered`,href});
+    const ov=installOverrideActive(j);
+    if(ov)out.push({lvl:'red',kind:'Install Override',text:`${name}: CRITICAL — Installation overridden without client receipt (${ov.reason})`,href});
     for(const e of ['fab','paint']){const p=prodState(j,e);if(p.state==='late'&&!j.deliveredAt)out.push({lvl:'amber',kind:ELEMENTS[e],text:`${name}: ${ELEMENTS[e].toLowerCase()} overdue by ${dur(p.left)}`,href})}
     const d=deliveryState(j);
     if(d.late&&d.from!=='sheet')out.push({lvl:'red',kind:'Delivery',text:`${name}: delivery date ${dt(d.planned)} has passed`,href});

@@ -448,6 +448,81 @@ class TestShadesOmanCRM(unittest.TestCase):
         self.assertNotIn('_req_by_job', store_src)
         self.assertNotIn('def full_backup', store_src)
         self.assertNotIn('salePresetChan', script)
+        for token in ('installOverrideActive', 'pendingRecsForJob', 'installGateReason', '__override'):
+            self.assertIn(token, script, token)
+
+    def test_07_receipt_hygiene_and_install_override(self):
+        """Receipt hygiene (no duplicates/overlaps, closed-job guards, no premature Completed) & Impl install override."""
+        # Create a fresh job SO-2001 with 2 stages (advance 400, completion 600)
+        st, res = self.sales.write('set', 'jobs/SO-2001', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'desc': 'Tensile canopy', 'sale': 1000,
+            'saleChannel': 'standard', 'jobCategory': 'Commercial Projects',
+            'bookedAt': '2026-12-28T10:00:00Z', 'status': 'In progress', 'statusManual': True,
+        })
+        self.assertEqual(st, 200, res)
+        self.assertEqual(self.sales.write('set', 'stages/S-2001-1', {'job': 'SO-2001', 'stage': 'Advance', 'gate': 'advance', 'amount': 400, 'receivedAmt': 0})[0], 200)
+        self.assertEqual(self.sales.write('set', 'stages/S-2001-2', {'job': 'SO-2001', 'stage': 'Completion', 'gate': 'completion', 'amount': 600, 'receivedAmt': 0})[0], 200)
+
+        # Marking open job Completed via jobStatus is blocked (even for Admin)
+        self.assertEqual(self.impl.write('update', 'jobs/SO-2001', {'jobStatus': 'Completed'})[0], 403)
+        self.assertEqual(self.admin.write('update', 'jobs/SO-2001', {'jobStatus': 'Completed'})[0], 403)
+
+        # Sales cannot jump to In Installation without receipt
+        self.assertEqual(self.sales.write('update', 'jobs/SO-2001', {'jobStatus': 'In Installation'})[0], 403)
+        # Implementation cannot jump to In Installation without explicit override flag
+        self.assertEqual(self.impl.write('update', 'jobs/SO-2001', {'jobStatus': 'In Installation'})[0], 403)
+        # Implementation CAN override In Installation & Installed / Handover with installOverride=True
+        st_ov1, res_ov1 = self.impl.write('update', 'jobs/SO-2001', {
+            'jobStatus': 'In Installation', 'jobStatusAt': '2026-12-28T11:00:00Z',
+            'installOverride': True, 'installOverrideAt': '2026-12-28T11:00:00Z', 'installOverrideReason': '400 OMR client receipt missing',
+        })
+        self.assertEqual(st_ov1, 200, res_ov1)
+        st_ov2, res_ov2 = self.impl.write('update', 'jobs/SO-2001', {
+            'jobStatus': 'Installed / Handover', 'jobStatusAt': '2026-12-28T11:30:00Z',
+            'installedAt': '2026-12-28T11:30:00Z', 'installOverride': True,
+        })
+        self.assertEqual(st_ov2, 200, res_ov2)
+
+        # Post pending receipt for 400 on S-2001-1
+        st_r1, res_r1 = self.sales.write('set', 'receipts/REC-2001-1', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'stageId': 'S-2001-1', 'stage': 'Advance',
+            'amount': 400, 'date': '2026-12-28', 'status': 'pending', 'postedByRole': 'sales',
+        })
+        self.assertEqual(st_r1, 200, res_r1)
+        # Duplicate/overlapping pending receipt on the same stage is blocked
+        self.assertEqual(self.sales.write('set', 'receipts/REC-2001-DUP', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'stageId': 'S-2001-1', 'stage': 'Advance',
+            'amount': 100, 'date': '2026-12-28', 'status': 'pending', 'postedByRole': 'sales',
+        })[0], 403)
+        # Direct approved receipt colliding with pending receipt is blocked (even for Admin)
+        self.assertEqual(self.admin.write('set', 'receipts/REC-2001-DIRECT', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'stageId': 'S-2001-1', 'stage': 'Advance',
+            'amount': 100, 'date': '2026-12-28', 'status': 'approved', 'postedByRole': 'admin',
+        })[0], 403)
+
+        # Closing job while pending receipt exists is blocked for both Accounts and Admin
+        self.assertEqual(self.acct.write('update', 'jobs/SO-2001', {'closed': True, 'status': 'Completed'})[0], 403)
+        self.assertEqual(self.admin.write('update', 'jobs/SO-2001', {'closed': True, 'status': 'Completed'})[0], 403)
+
+        # Approve pending receipt, pay completion stage, then close job
+        st_app, res_app = self.acct.batch([
+            {'op': 'update', 'path': 'stages/S-2001-1', 'data': {'receivedAmt': 400, 'receivedDate': '2026-12-28'}},
+            {'op': 'update', 'path': 'receipts/REC-2001-1', 'data': {'status': 'approved', 'approvedAt': '2026-12-28T12:00:00Z'}},
+        ])
+        self.assertEqual(st_app, 200, res_app)
+        self.assertEqual(self.acct.write('update', 'stages/S-2001-2', {'receivedAmt': 600, 'receivedDate': '2026-12-28'})[0], 200)
+        st_cl, res_cl = self.acct.write('update', 'jobs/SO-2001', {'closed': True, 'status': 'Completed', 'jobStatus': 'Completed', 'closedAt': '2026-12-28T12:30:00Z'})
+        self.assertEqual(st_cl, 200, res_cl)
+
+        # Posting a receipt on a closed job is blocked (for both Sales and Admin)
+        self.assertEqual(self.sales.write('set', 'receipts/REC-2001-LATE', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'stageId': 'S-2001-2', 'stage': 'Completion',
+            'amount': 50, 'date': '2026-12-28', 'status': 'pending', 'postedByRole': 'sales',
+        })[0], 403)
+        self.assertEqual(self.admin.write('set', 'receipts/REC-2001-LATE', {
+            'job': 'SO-2001', 'cust': 'Muscat Marina', 'stageId': 'S-2001-2', 'stage': 'Completion',
+            'amount': 50, 'date': '2026-12-28', 'status': 'approved', 'postedByRole': 'admin',
+        })[0], 403)
 
 
 if __name__ == '__main__':

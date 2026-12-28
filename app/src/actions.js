@@ -34,8 +34,21 @@ async function appendStatusLog(jobId,entry,fields={}){
 async function setJobStatus(jobId,newStatus,note=''){
   const j=S.jobs[jobId];if(!j||!can('status')||j.closed)return false;
   if(!JOB_STATUSES.includes(newStatus)){toast('Choose a valid status');return false}
-  const at=new Date().toISOString();
-  const ok=await appendStatusLog(jobId,{kind:'status',status:newStatus,note,at,byId:myId||null,byName:myName||''},{jobStatus:newStatus,jobStatusAt:at});
+  if(newStatus==='Completed'){toast('Use Close Job (after installation & client receipts) to mark a job Completed');return false}
+  const at=new Date().toISOString(),g=installGate(j),wantsInst=newStatus==='In Installation'||newStatus==='Installed / Handover';
+  let fields={jobStatus:newStatus,jobStatusAt:at},entry={kind:'status',status:newStatus,note,at,byId:myId||null,byName:myName||''};
+  if(wantsInst&&!g.ok){
+    if(!can('stage')){toast('Installation requires client receipts (only Implementation or Admin can override)');return false}
+    const reason=installGateReason(g);
+    if(!window.confirm(`Client receipt gate not met (${reason}).\n\nOverride Installation without client receipt? This will raise a CRITICAL notice and flag Job ${jobId} on the Dashboard.`))return false;
+    fields={...fields,installOverride:true,installOverrideAt:at,installOverrideById:myId||null,installOverrideByName:myName||'',installOverrideReason:reason,...(newStatus==='Installed / Handover'&&!j.installedAt?{installedAt:at}:{})};
+    entry={kind:'status',status:newStatus,title:'Installation Override (No Receipt)',note:note?`${reason} · ${note}`:reason,at,byId:myId||null,byName:myName||''};
+    const ok=await appendStatusLog(jobId,entry,fields);if(!ok)return false;
+    await logIt('Installation override (no receipt)',`Job ${jobId} → ${newStatus} (${reason})`);
+    toast('Installation overridden without receipt — CRITICAL notice raised');done();return true;
+  }
+  if(!wantsInst&&j.installOverride&&!j.installedAt)fields.installOverride=false;
+  const ok=await appendStatusLog(jobId,entry,fields);
   if(!ok)return false;
   await logIt('Status updated',`Job ${jobId}: ${newStatus}${note?' · '+note:''}`);
   toast(`Job ${jobId} → ${newStatus}`);done();return true;
@@ -47,11 +60,12 @@ async function setJobRemark(jobId,remark){
   if(clean===prev)return true;
   const at=new Date().toISOString(),inf=inferStatusFromRemarks(clean);
   const fields={implRemarks:clean};
-  if(inf&&inf!==effectiveStatus(j)){fields.jobStatus=inf;fields.jobStatusAt=at}
+  const blockedInst=(inf==='In Installation'||inf==='Installed / Handover')&&!installGate(j).ok;
+  if(inf&&inf!==effectiveStatus(j)&&!blockedInst){fields.jobStatus=inf;fields.jobStatusAt=at}
   const entry={kind:'status',status:fields.jobStatus||'',title:'Remark updated',note:clean,at,byId:myId||null,byName:myName||''};
   if(!await appendStatusLog(jobId,entry,fields))return false;
   await logIt('Remark updated',`Job ${jobId}: ${clean}${fields.jobStatus?' (status → '+fields.jobStatus+')':''}`);
-  toast(fields.jobStatus?`Remark saved · Status → ${fields.jobStatus}`:'Remark saved');done();return true;
+  toast(blockedInst?'Remark saved (use Status dropdown to override installation without receipt)':fields.jobStatus?`Remark saved · Status → ${fields.jobStatus}`:'Remark saved');done();return true;
 }
 
 /* ---------- product configurator sync ---------- */
@@ -397,8 +411,12 @@ async function saveReceipt(F1){
   if(!canPostReceipt())return;
   const v=fd(F1),shown=S.stages[F1.dataset.id],amt=dec(v.amount);
   if(!amt||amt<=0)return toast('Type the amount');
-  const o=openReceipts(S.jobs[shown.job]).find(x=>x.id===shown._id),max=o?o.amount:r3(num(shown.amount)-num(shown.receivedAmt));
+  const jobDoc=S.jobs[shown.job];
+  if(!jobDoc||jobDoc.closed)return toast('Cannot record or post a receipt on a closed job');
+  const o=openReceipts(jobDoc).find(x=>x.id===shown._id),max=o?o.amount:r3(num(shown.amount)-num(shown.receivedAmt));
   if(amt>max+0.0005)return toast(`Only ${f(max)} is open on this stage`);
+  const pendAmt=r3(sum(pendingRecsFor(shown._id),r=>r.amount));
+  if(amt>r3(max-pendAmt)+0.0005)return toast(pendAmt>0.0005?(can('receipt')?'Pending receipt(s) already posted on this stage — approve or reject them in Receipts → Posted first':`Only ${f(Math.max(0,r3(max-pendAmt)))} remaining on this stage (${f(pendAmt)} already pending approval)`):`Only ${f(max)} is open on this stage`);
   const cb=S.cashbooks[v.cashbookId||''],by=(v.receivedByName||'').trim()||cb?.holder||myName||'',nowIso=new Date().toISOString();
   if(!can('receipt')){
     const recId=uid('REC-'),cust=S.jobs[shown.job]?.cust||'';
@@ -491,13 +509,14 @@ function xlsVariances(){
 }
 function xlsCash(){
   if(!can('export')||!seesCost())return;
-  const cur=CUR(),L=cashForecast(F.overdue==='yes',F.includeUnreq==='yes',Number(F.horizon)||60),rows=cashJobRows(),{T,open,actualCash,projectedCash}=crmCashTotals(rows),M=crmCashMovements(rows);
-  const fSheet=[['Date','Type','Job','Item',`In (${cur})`,`Out (${cur})`,`Balance (${cur})`],['','','','Opening cash',0,0,open||0],...L.rows.map(r=>[r.date,r.kind,r.job,r.text,r.in||'',r.out||'',r.bal])];
+  const cur=CUR(),L=cashForecast(F.overdue==='yes',F.includeUnreq==='yes',Number(F.horizon)||60,{chan:F.chan,cat:F.cat}),rows=cashJobRows(),{T,baseOpen,filtered,actualCash,projectedCash}=crmCashTotals(rows),M=crmCashMovements(rows);
+  const startLabel=filtered?'Segment start (filtered)':'Opening cash';
+  const fSheet=[['Date','Type','Job','Item',`In (${cur})`,`Out (${cur})`,`Balance (${cur})`],['','','',startLabel,0,0,L.open],...L.rows.map(r=>[r.date,r.kind,r.job,r.text,r.in||'',r.out||'',r.bal])];
   const jSheet=[['Job','Customer','Status',`Sale incl. VAT (${cur})`,`Net Sales (${cur})`,`Received (${cur})`,`Receivable (${cur})`,`Paid (${cur})`,`Payable (${cur})`,`Net cash (${cur})`],
     ...rows.map(({j,c,oh,netCash})=>[j.job,j.cust,oh?'Overhead':effectiveStatus(j),c.sale,c.net,c.received,c.receivable,c.paid,c.payable,netCash]),
     [`TOTAL (${cur})`,'','',T.sale,T.net,T.received,T.receivable,T.paid,T.payable,r3(T.received-T.paid)],
-    [],['Opening cash',open||0],['Net CRM cash',actualCash],['Projected cash',projectedCash]];
-  const mSheet=[['Date','Job','Item',`In (${cur})`,`Out (${cur})`,`Balance (${cur})`],['','','Opening cash',0,0,open||0],...M.rows.map(r=>[r.date||'',r.job,r.text,r.in||'',r.out||'',r.bal])];
+    [],[startLabel,baseOpen],[filtered?'Net segment cash':'Net CRM cash',actualCash],['Projected cash',projectedCash]];
+  const mSheet=[['Date','Job','Item',`In (${cur})`,`Out (${cur})`,`Balance (${cur})`],['','',startLabel,0,0,M.baseOpen],...M.rows.map(r=>[r.date||'',r.job,r.text,r.in||'',r.out||'',r.bal])];
   return saveXlsx(`Shades Oman Cash flow ${today()}.xlsx`,[['Rolling Forecast',fSheet,[12,10,10,50,14,14,14]],['Job Cash Flow',jSheet,[10,24,18,14,14,14,14,14,14,14]],['Actual Movements',mSheet,[12,10,54,14,14,14]]]);
 }
 function xlsCashbooks(){
@@ -743,20 +762,40 @@ const ACT={
   unpay:async t=>{if(!isAdmin())return;const p=S.payments[t.dataset.id];if(!armed(t,'Tap again to unpay'))return;if(await del('payments/'+p._id)){await logIt('Payment reversed (unpay)',`Job ${p.job} · ${p.desc} · ${f(p.amount)}${p.requestId?' · '+p.requestId:''}`);toast('Line is unpaid again');done()}},
   orderMat:async t=>{const j=S.jobs[arg];if(!can('stage')||!j||!costingState(j).done||j.materialOrderedAt||!armed(t,'Tap again: material is ordered'))return;
     if(await put('jobs/'+arg,{materialOrderedAt:new Date().toISOString()},true)){await logIt('Material ordered',`Job ${arg}`);done()}},
-  doneStage:async t=>{if(!can('stage'))return;const k=t.dataset.k,j=S.jobs[arg];if((k==='deliveredAt'&&!deliveryState(j).unlocked)||(k==='installedAt'&&!installGate(j).ok)||!armed(t))return;
+  doneStage:async t=>{if(!can('stage'))return;const k=t.dataset.k,j=S.jobs[arg];
+    if(k==='deliveredAt'&&!deliveryState(j).unlocked)return;
+    const g=installGate(j),isOverride=k==='installedAt'&&!g.ok;
+    if(isOverride){if(!armed(t,'Client receipt missing — tap again to override & mark installed (CRITICAL notice)'))return}
+    else if(!armed(t))return;
     const nextSt={fabDoneAt:'In Painting / Coating',paintDoneAt:'Ready for Delivery',deliveredAt:'Delivered',installedAt:'Installed / Handover'}[k];
-    const at=new Date().toISOString(),upd={[k]:at,...(nextSt?{jobStatus:nextSt,jobStatusAt:at}:{})};
+    const at=new Date().toISOString();
+    if(isOverride){
+      const reason=installGateReason(g);
+      const upd={installedAt:at,jobStatus:'Installed / Handover',jobStatusAt:at,installOverride:true,installOverrideAt:at,installOverrideById:myId||null,installOverrideByName:myName||'',installOverrideReason:reason};
+      const entry={kind:'status',status:'Installed / Handover',title:'Installation Override (No Receipt)',note:reason,at,byId:myId||null,byName:myName||''};
+      if(await appendStatusLog(arg,entry,upd)){await logIt('Installation override (no receipt)',`Job ${arg} → Installed / Handover (${reason})`);toast('Installation overridden without receipt — CRITICAL notice raised');done()}
+      return;
+    }
+    const upd={[k]:at,...(nextSt?{jobStatus:nextSt,jobStatusAt:at}:{})};
     if(await put('jobs/'+arg,upd,true)){await logIt('Stage completed',`Job ${arg}: ${t.closest('.step').querySelector('b').textContent}`);done()}},
   undoStage:async t=>{if(!armed(t))return;if(await put('jobs/'+arg,{[t.dataset.k]:null},true)){await logIt('Stage undone',`Job ${arg}: ${t.closest('.step').querySelector('b').textContent}`);done()}},
-  closeJob:async t=>{const open=openReceipts(S.jobs[arg]);if((open.length||!S.jobs[arg].installedAt)&&!isAdmin())return;
+  closeJob:async t=>{const j=S.jobs[arg],open=openReceipts(j),pends=pendingRecsForJob(arg);
+    if(pends.length)return toast(`${pends.length} pending receipt(s) waiting approval — approve or reject them before closing`);
+    if((open.length||!j.installedAt)&&!isAdmin())return;
     if(!armed(t,open.length?`${f(sum(open,x=>x.amount))} not received. Tap to close anyway`:'Tap again to close'))return;
     const at=new Date().toISOString();
     if(await put('jobs/'+arg,{closed:true,status:'Completed',jobStatus:'Completed',jobStatusAt:at,statusManual:true,closedAt:at,closedById:myId||null},true)){await logIt('Job closed',`Job ${arg}${open.length?' with '+f(sum(open,x=>x.amount))+' open':''}`);done()}},
   reopen:async()=>{if(await put('jobs/'+arg,{closed:false,status:'In progress',jobStatus:'Installed / Handover',statusManual:true},true)){await logIt('Job reopened',`Job ${arg}`);done()}},
   recv:t=>{const row=document.getElementById('rf-'+t.dataset.id);row.hidden=false;row.firstElementChild.innerHTML=recvForm(S.stages[t.dataset.id])},
   unrecv:async t=>{if(!isAdmin())return;const s=S.stages[t.dataset.id],j=S.jobs[s.job];if(!armed(t,'Tap again to undo'))return;
-    const back=Math.max(0,r3(num(s.receivedAmt)-num(s.tallyMiss)));
-    if(await put('stages/'+s._id,{receivedAmt:0,receivedDate:null,tallyMiss:0,cashbookId:'',cashbookName:'',receivedByName:'',...stamp()},true)){if(j.tally!==null&&j.tally!==undefined&&j.tally!=='')await put('jobs/'+j.job,{tally:r3(num(j.tally)+back)},true);await logIt('Receipt undone',`Job ${s.job} · ${s.stage}: ${f(s.receivedAmt)}`);done()}},
+    const back=Math.max(0,r3(num(s.receivedAmt)-num(s.tallyMiss))),hasT=j.tally!==null&&j.tally!==undefined&&j.tally!=='',nowIso=new Date().toISOString();
+    const appRecs=list('receipts').filter(r=>r.stageId===s._id&&r.status==='approved');
+    const ops=[
+      {op:'update',path:'stages/'+s._id,data:{receivedAmt:0,receivedDate:null,tallyMiss:0,cashbookId:'',cashbookName:'',receivedByName:'',...stamp()}},
+      ...(hasT?[{op:'update',path:'jobs/'+j.job,data:{tally:r3(num(j.tally)+back)}}]:[]),
+      ...appRecs.map(r=>({op:'update',path:'receipts/'+r._id,data:{status:'voided',voidedAt:nowIso,voidedById:myId||null,voidedByName:myName||''}}))
+    ];
+    if(await putAll(ops)){await logIt('Receipt undone',`Job ${s.job} · ${s.stage}: ${f(s.receivedAmt)}${appRecs.length?` (${appRecs.length} record${appRecs.length===1?'':'s'} voided)`:''}`);done()}},
   sendRequest:t=>sendRequest(t),editReq:()=>{if(!isAdmin()||!S.requests[arg])return;$('#reqedit').innerHTML=reqEditForm(S.requests[arg]);$('#reqedit input[name=note]')?.focus()},
   delReq:async t=>{if(!isAdmin())return;const r=S.requests[arg];if(!r)return;const s=reqSummary(r);
     if(s.paid>0.0005)return toast('This request has payments. Unpay them first before deleting.');
@@ -808,6 +847,7 @@ const ACT={
       if(!lease.acquired)return toast('Someone else is saving this stage. Try again.');
       st=(await ref.get()).data();job=(await db.doc('jobs/'+r.job).get()).data()}catch(e){return writeFail(e)}
     const amt=r3(num(r.amount)),open=r3(num(st.amount)-num(st.receivedAmt));
+    if(!job||job.closed)return toast('Job is closed — reopen it or reject this pending receipt');
     if(amt<=0||amt>open+0.0005)return toast(`Only ${f(Math.max(0,open))} is open on this stage`);
     const hasT=job.tally!==null&&job.tally!==undefined&&job.tally!=='',cut=hasT?Math.min(amt,num(job.tally)):amt,recDate=r.date||today();
     if(!await putAll([
