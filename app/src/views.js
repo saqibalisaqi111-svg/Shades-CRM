@@ -814,13 +814,14 @@ function vNotices(){
 
 /* ---------- materials & suppliers ---------- */
 let mQ='',mCat='',matPlan=null,supOpen=null,cbOpen=null;
-function matForm(m){m=m||{};return `<form class="card" id="matform" ${m._id?`data-id="${esc(m._id)}" data-open`:''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(m.cat)}</select></label></div><div class="act"><button>${m._id?'Save':'Add material'}</button>${m._id?`<button type="button" class="ghost" data-act="cancel">Cancel</button><button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
+function matForm(m,inline){m=m||{};const isEdit=!!m._id,isInline=!!inline&&!isEdit;return `<form class="card" id="matform" ${isEdit?`data-id="${esc(m._id)}" data-open`:isInline?'data-inline="1" data-open':''}><div class="grid"><label>Material name<input name="name" required value="${esc(m.name||'')}"></label><label>Unit<input name="unit" value="${esc(m.unit||'')}" placeholder="m, sheet, pcs"></label><label>Rate incl. VAT (${CUR()})<input name="rate" inputmode="decimal" value="${esc(m.rate??'')}"></label><label>Cost Category<select name="cat">${costCatOpts(m.cat)}</select></label></div><div class="act"><button>${isEdit?'Save':'Add material'}</button>${isEdit||isInline?`<button type="button" class="ghost" data-act="cancel">Cancel</button>`:''}${isEdit?`<button type="button" class="danger" data-act="delMat" data-id="${esc(m._id)}">Delete</button>`:''}</div></form>`}
 function vMaterials(){
   if(!hasOpt('viewMaterials')&&!can('master'))return '<p class="lead">Not available for your role.</p>';
-  const q=mQ.toLowerCase(),mc=mCat,ms=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),W=can('master');
+  const q=mQ.toLowerCase(),mc=mCat,ms=list('materials').sort((a,b)=>String(a.name).localeCompare(b.name)),W=can('master'),canInlineMat=(isAdmin()||role()==='impl')&&W;
   const cats=costCats(),scats=saleCats(),tabs=[['list','Materials List',ms.length]];
-  if(W){tabs.push(['add','+ Add Material'],['import','Import Excel / CSV',matPlan?matPlan.rows.length:null])}
+  if(W)tabs.push(['add','+ Add Material']);
   tabs.push(['costcats','Cost Category',cats.length],['salecats','Sale Category',scats.length],['products','Products & Items',catalog().length]);
+  if(W)tabs.push(['import','Import Excel / CSV',matPlan?matPlan.rows.length:null]);
   if(!tabs.some(t=>t[0]===F.matTab))F.matTab='list';
   let pane='';
   if(F.matTab==='add'&&W){
@@ -847,8 +848,8 @@ function vMaterials(){
       ?`<h2>Shades Oman Products &amp; Items</h2>${catalogEditor()}`
       :`<h2>Shades Oman Products &amp; Items</h2>`+tbl(['Product','Default Sale Category','Items &amp; Variations'],catalog().map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.cat?chip(esc(saleCatLabel(p.cat)),p.cat==='inhouse'?'gold':'blue'):'<span class="by">Any category</span>'}</td><td>${p.items.length?p.items.map(x=>`<div><b>${esc(x.name)}</b>${x.sizes?.length?` <span class="by">(${esc(x.sizes.join(', '))})</span>`:''}</div>`).join(''):'<span class="by">No preset items</span>'}</td></tr>`).join('')||empty(3,'No products configured.'),'data-nosort');
   }else{
-    pane=`${W?'<div id="matedit"></div>':''}<div class="bar"><input id="mq" placeholder="Search materials" value="${esc(mQ)}"><select id="mcat" aria-label="Filter by cost category"><option value="">All Cost Categories (${cats.length})</option>${costCatOpts(mCat)}</select></div>`
-      +tbl(['Material','Cost Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${W?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
+    pane=`${canInlineMat?'<div id="matedit"></div>':''}<div class="toolbar"><div class="filter-group"><label>Cost Category <select id="mcat" aria-label="Filter by cost category"><option value="">All Cost Categories (${cats.length})</option>${costCatOpts(mCat)}</select></label><input type="search" id="mq" placeholder="Search materials" value="${esc(mQ)}"></div>${canInlineMat?'<button type="button" class="small" data-act="newMat" style="margin-left:auto">+ Add Material</button>':''}</div>`
+      +tbl(['Material','Cost Category','Unit',[`Rate incl. VAT (${CUR()})`,'n'],''],ms.map(m=>`<tr data-mrow="${esc((m.name+' '+(m.cat||'')).toLowerCase())}" data-mcat="${esc(m.cat||'')}"${(q&&!(m.name+' '+(m.cat||'')).toLowerCase().includes(q))||(mc&&(m.cat||'')!==mc)?' hidden':''}><td>${esc(m.name)}</td><td>${esc(m.cat||'')}</td><td>${esc(m.unit||'')}</td><td class="n">${f(m.rate)}</td><td>${canInlineMat?`<button type="button" class="small ghost" data-act="editMat" data-id="${esc(m._id)}">Edit</button>`:''}</td></tr>`).join('')||empty(5,'No materials yet.')).replace('<tbody>','<tbody id="mbody">');
   }
   return `<p class="lead">Shades Oman materials master (${ms.length} items) and product catalog reference.</p>${subtabs('matTab',F.matTab,tabs)}${pane}`;
 }

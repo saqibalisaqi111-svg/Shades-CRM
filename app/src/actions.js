@@ -809,7 +809,7 @@ const ACT={
   closedDates:t=>{$('#cdedit').innerHTML=closedDatesForm(S.jobs[t.dataset.id]);$('#cdedit').scrollIntoView({block:'center'})},xlsSup:t=>xlsSup(t.dataset.name),
   newCb:()=>{$('#cbedit').innerHTML=cbForm();$('#cbedit input').focus()},editCb:t=>{$('#cbedit').innerHTML=cbForm(S.cashbooks[t.dataset.id]);$('#cbedit').scrollIntoView({block:'center'})},
   delCb:async t=>{if(!isAdmin())return;const id=t.dataset.id;if(armed(t,'Tap again to delete')&&await del('cashbooks/'+id)){if(cbOpen===id)cbOpen=null;await logIt('Payment ledger deleted',S.cashbooks[id]?.name||id);t.closest('form').remove();done()}},
-  newSup:()=>{$('#supedit').innerHTML=supForm();$('#supedit input').focus()},editMat:t=>{$('#matedit').innerHTML=matForm(S.materials[t.dataset.id]);$('#matedit').scrollIntoView({block:'center'})},
+  newSup:()=>{$('#supedit').innerHTML=supForm();$('#supedit input').focus()},newMat:()=>{if(!(isAdmin()||role()==='impl')||!can('master'))return;$('#matedit').innerHTML=matForm(null,true);$('#matedit input[name=name]')?.focus();$('#matedit').scrollIntoView({block:'center'})},editMat:t=>{if(!(isAdmin()||role()==='impl')||!can('master'))return;$('#matedit').innerHTML=matForm(S.materials[t.dataset.id]);$('#matedit').scrollIntoView({block:'center'})},
   delMat:async t=>{if(armed(t,'Tap again to delete')&&await del('materials/'+t.dataset.id)){t.closest('form').remove();done()}},
   matApply:t=>matApply(t),matCancel:()=>{matPlan=null;done()},editSup:t=>{$('#supedit').innerHTML=supForm(S.suppliers[t.dataset.id]);$('#supedit').scrollIntoView({block:'center'})},
   delCostCat:async t=>{if(!can('master'))return;const name=t.dataset.cat,cur=costCats();
@@ -896,7 +896,7 @@ const SUBMIT={
   cashform:async F1=>{if(can('cash')&&await put('cash/opening',{amount:dec(fd(F1).amount),...stamp()})){toast('Opening cash saved');document.activeElement.blur();done()}},
   matform:async F1=>{if(!can('master'))return;const v=fd(F1),name=v.name.trim(),id=F1.dataset.id||uid('M-');if(v.rate.trim()!==''&&!(dec(v.rate)>=0))return toast('Rate must be 0 or more');
     if(list('materials').some(m=>m.name.toLowerCase()===name.toLowerCase()&&m._id!==id))return toast('That material is already in the list');
-    if(await put('materials/'+id,{name,unit:v.unit.trim(),rate:dec(v.rate),cat:v.cat,...stamp()})){toast('Material saved');F.matTab='list';F1.reset();delete F1.dataset.dirty;if(F1.dataset.id)F1.remove();document.activeElement.blur();done()}},
+    if(await put('materials/'+id,{name,unit:v.unit.trim(),rate:dec(v.rate),cat:v.cat,...stamp()})){toast('Material saved');F.matTab='list';F1.reset();delete F1.dataset.dirty;if(F1.dataset.id||F1.dataset.inline)F1.remove();document.activeElement.blur();done()}},
   costcataddform:async F1=>{if(!can('master'))return;const name=(F1.elements.cat?.value||'').trim();
     if(!name)return toast('Type the cost category name');
     const cur=costCats();
