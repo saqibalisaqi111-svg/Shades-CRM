@@ -1,0 +1,6 @@
+**/__pycache__
+*.pyc
+var
+database/*.sqlite
+.git
+*.zip

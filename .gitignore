@@ -1,0 +1,10 @@
+# Customer, runtime, and financial data: never commit
+var/
+data/*.json
+!data/shades-crm-data.json
+data/*.xlsx
+database/data.sql
+database/*.sqlite
+__pycache__/
+*.pyc
+*.zip

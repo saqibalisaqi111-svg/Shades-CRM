@@ -1,0 +1,35 @@
+{
+ "app": "shades-crm",
+ "version": 2,
+ "exportedAt": "2026-12-28T00:00:00.000Z",
+ "collections": {
+  "jobs": {},
+  "stages": {},
+  "costs": {},
+  "payments": {},
+  "suppliers": {},
+  "materials": {},
+  "requests": {},
+  "log": {},
+  "cash": {},
+  "cashbooks": {},
+  "receipts": {},
+  "extras": {},
+  "meta": {
+   "settings": {
+    "vatPct": 5,
+    "fabDays": 10,
+    "paintDays": 3,
+    "deliverDays": 25,
+    "slaCostHours": 48,
+    "slaOrderHours": 48,
+    "slaRequestHours": 12,
+    "countStart": "first",
+    "salesSeesCost": false,
+    "brand": "Shades CRM",
+    "currency": "OMR",
+    "byName": "Seed"
+   }
+  }
+ }
+}

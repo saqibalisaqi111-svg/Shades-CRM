@@ -1,0 +1,24 @@
+# Linux server without Docker. Copy Shades-CRM to /opt/Shades-CRM, then:
+#   sudo useradd --system --home /opt/Shades-CRM --shell /usr/sbin/nologin crm || true
+#   sudo cp /opt/Shades-CRM/deploy/shades-crm.service /etc/systemd/system/shades-crm.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now shades-crm
+#   journalctl -u shades-crm        (first-run setup code)
+[Unit]
+Description=Shades CRM
+After=network.target
+
+[Service]
+User=crm
+WorkingDirectory=/opt/Shades-CRM
+Environment=CRM_HOST=127.0.0.1 CRM_PORT=8000 CRM_DB=/var/lib/shades-crm/crm.sqlite
+Environment=CRM_SECURE=1 CRM_TRUST_PROXY=1 PYTHONUNBUFFERED=1
+StateDirectory=shades-crm
+ExecStart=/usr/bin/python3 /opt/Shades-CRM/server/server.py
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+# Shades CRM uses Python 3.9+ standard library only.
+# No external PyPI packages are required.

@@ -1,0 +1,30 @@
+# Run from this folder:   DOMAIN=crm.example.com docker compose up -d --build
+# First run, setup code:  docker compose logs shades-crm
+services:
+  shades-crm:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      CRM_SECURE: "1"
+      CRM_TRUST_PROXY: "1"
+    volumes:
+      - shades-crm-data:/var/lib/crm
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [shades-crm]
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN, for example DOMAIN=crm.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  shades-crm-data:
+  caddy-data:
+  caddy-config:
